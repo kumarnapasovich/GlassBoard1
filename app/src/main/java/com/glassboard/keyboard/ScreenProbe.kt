@@ -22,6 +22,8 @@ object ScreenProbe {
     @Volatile var tint = 0
     /** Screen area from the top of the keyboard down, scaled to half size, for the live glass lens. */
     @Volatile var snapshot: android.graphics.Bitmap? = null
+    /** Height of the keyboard panel in screen pixels. */
+    @Volatile var panelHeight = 0
 
     /** Hysteresis: the theme only flips when the brightness clearly crosses the other threshold. */
     fun update(lum: Double) {
@@ -78,7 +80,7 @@ class ScreenProbeService : AccessibilityService() {
                     hw.recycle()
                     if (soft != null) {
                         ScreenProbe.update(sample(soft, top))
-                        ScreenProbe.snapshot = snapshotOf(soft, top)
+                        ScreenProbe.snapshot = if (ScreenProbe.panelHeight > 0) snapshotOf(soft, top, ScreenProbe.panelHeight) else null
                         soft.recycle()
                     }
                 } finally {
@@ -90,9 +92,11 @@ class ScreenProbeService : AccessibilityService() {
         })
     }
 
-    private fun snapshotOf(bmp: Bitmap, top: Int): Bitmap? {
-        val y = top.coerceIn(1, bmp.height - 1)
-        val crop = Bitmap.createBitmap(bmp, 0, y, bmp.width, bmp.height - y)
+    /** The area directly above the keyboard, so the keys themselves are not in the snapshot. */
+    private fun snapshotOf(bmp: Bitmap, top: Int, h: Int): Bitmap? {
+        val y0 = (top - h).coerceIn(0, bmp.height - 2)
+        val y1 = top.coerceIn(y0 + 1, bmp.height)
+        val crop = Bitmap.createBitmap(bmp, 0, y0, bmp.width, y1 - y0)
         return Bitmap.createScaledBitmap(crop, maxOf(1, crop.width / 2), maxOf(1, crop.height / 2), true)
     }
 

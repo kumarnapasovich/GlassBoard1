@@ -92,6 +92,7 @@ class GlassKeyboardService : InputMethodService() {
                 val loc = IntArray(2)
                 root.getLocationOnScreen(loc)
                 ScreenProbe.sampleTop = loc[1]
+                ScreenProbe.panelHeight = root.height
                 val sampled = ScreenProbe.dark
                 if (sampled != null && sampled != lookDark) {
                     loadSettings()
