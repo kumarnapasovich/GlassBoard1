@@ -34,6 +34,8 @@ class TouchEngine(
         fun longPress(key: Key, letterCommitted: Boolean): Boolean
         fun cursorStep(dir: Int)
         fun glide(path: String)
+        fun variantMove(x: Float, y: Float) {}
+        fun variantRelease() {}
     }
 
     var longPressMs: Long = 400L
@@ -111,6 +113,11 @@ class TouchEngine(
     fun move(id: Int, x: Float, y: Float) {
         val p = pointers[id] ?: return
 
+        if (p.longFired) {
+            sink.variantMove(x, y)
+            return
+        }
+
         if (p.committedLetter && !multiPointerSession) {
             val letter = resolve(x, y)?.letter
             if (letter != null && letter != p.path.lastOrNull()) p.path.append(letter)
@@ -143,6 +150,7 @@ class TouchEngine(
 
         // A long-press action owns the release; never emit a second tap.
         if (p.longFired) {
+            sink.variantRelease()
             if (pointers.isEmpty()) multiPointerSession = false
             return
         }
