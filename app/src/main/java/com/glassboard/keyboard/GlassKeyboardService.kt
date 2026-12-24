@@ -637,8 +637,9 @@ class GlassKeyboardService : InputMethodService() {
         val word = currentWord()
         if (word.length < 2) return
         val previous = previousWord()
-        val dict = dictionary()
-        val engine = typingEngine()
+        val language = languageForWord(word)
+        val dict = dictionary(language)
+        val engine = typingEngine(language)
         val lower = word.lowercase()
         val protectedCapitalization = word.firstOrNull()?.isUpperCase() == true && previous.isNotEmpty()
         if (Prefs.bool(this, Prefs.AUTOCORRECT) &&
@@ -658,7 +659,7 @@ class GlassKeyboardService : InputMethodService() {
                             val out = if (word[0].isUpperCase()) fixed.replaceFirstChar { it.uppercase() } else fixed
                             active.deleteSurroundingText(word.length + 1, 0)
                             active.commitText("$out ", 1)
-                            learnAsync(fixed, previous)
+                            learnAsync(fixed, previous, language)
                             updateSuggestions()
                         }
                     }
@@ -668,7 +669,7 @@ class GlassKeyboardService : InputMethodService() {
             }
             return
         }
-        learnAsync(lower, previous)
+        learnAsync(lower, previous, language)
     }
 
     /** Swipe typing: the letters the finger passed over become the best matching word. */
@@ -785,16 +786,22 @@ class GlassKeyboardService : InputMethodService() {
             return
         }
 
-        // Read editor state on the IME thread, then rank candidates off-thread.
+        // Rank across enabled dictionaries; keep Cyrillic and Latin suggestions in their own script.
         val typed = currentWord()
         val previous = previousWord()
-        val engine = typingEngine()
+        val cyrillic = typed.any { it in 'а'..'я' || it in "іїєґ" }
+        val matching = enabledLangs.filter { language ->
+            if (typed.isEmpty()) true
+            else if (cyrillic) language.code in setOf("ru", "uk")
+            else language.code !in setOf("ru", "uk")
+        }
+        val engines = matching.map { typingEngine(it) }
         suggestions = if (typed.isEmpty()) emptyList() else listOf(typed)
         renderSuggestionViews()
 
         typingExecutor.execute {
             if (generation != suggestionGeneration) return@execute
-            val ranked = engine.suggest(typed, previous, 3)
+            val ranked = engines.flatMap { it.suggest(typed, previous, 3) }.distinct()
             val result = if (typed.isEmpty()) ranked else {
                 (listOf(typed) + ranked.filterNot { it.equals(typed, ignoreCase = true) }).take(3)
             }
