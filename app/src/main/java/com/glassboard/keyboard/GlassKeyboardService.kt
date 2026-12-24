@@ -381,8 +381,6 @@ class GlassKeyboardService : InputMethodService() {
         TouchEngine(
             handler = handler,
             keys = ::touchKeys,
-            prefix = ::currentWord,
-            prior = { dictionary().nextLetters(it) },
             sink = touchSink
         )
     }
