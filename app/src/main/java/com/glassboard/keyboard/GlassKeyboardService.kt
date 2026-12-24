@@ -52,6 +52,8 @@ class GlassKeyboardService : InputMethodService() {
     private var lastShiftTap = 0L
     private var lastSpaceTap = 0L
     private var sentenceCaps = false
+    // Password and explicitly private editor fields must never be learned or exposed to suggestions/clipboard.
+    private var sensitiveInput = false
     private var popupEnabled = true
     private var accentChoices: List<String>? = null
     private var popup: PopupWindow? = null
@@ -163,6 +165,7 @@ class GlassKeyboardService : InputMethodService() {
         capsLock = false
         accentChoices = null
         skinChoices = null
+        sensitiveInput = info?.let(::isSensitiveInput) ?: false
         sentenceCaps = info?.let {
             (it.inputType and InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT &&
                 (it.inputType and InputType.TYPE_TEXT_FLAG_CAP_SENTENCES) != 0
@@ -183,6 +186,24 @@ class GlassKeyboardService : InputMethodService() {
         click?.release()
         click = null
         super.onDestroy()
+    }
+
+    private fun isSensitiveInput(info: EditorInfo): Boolean {
+        val inputType = info.inputType
+        val inputClass = inputType and InputType.TYPE_MASK_CLASS
+        val variation = inputType and InputType.TYPE_MASK_VARIATION
+        val passwordField = when (inputClass) {
+            InputType.TYPE_CLASS_TEXT -> variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+                variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+            InputType.TYPE_CLASS_NUMBER -> variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            else -> false
+        }
+        val appRequestedPrivacy = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            (info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0
+        val noSuggestions = inputClass == InputType.TYPE_CLASS_TEXT &&
+            (inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0
+        return passwordField || appRequestedPrivacy || noSuggestions
     }
 
     private fun loadSettings() {
@@ -576,7 +597,7 @@ class GlassKeyboardService : InputMethodService() {
     private fun handleSpace(ic: InputConnection?) {
         val now = System.currentTimeMillis()
         val before = ic?.getTextBeforeCursor(2, 0)?.toString() ?: ""
-        if (Prefs.bool(this, Prefs.DOUBLE_SPACE) && now - lastSpaceTap < 600L &&
+        if (!sensitiveInput && Prefs.bool(this, Prefs.DOUBLE_SPACE) && now - lastSpaceTap < 600L &&
             before.length == 2 && before[1] == ' ' && before[0].isLetterOrDigit()
         ) {
             ic?.deleteSurroundingText(1, 0)
@@ -591,6 +612,7 @@ class GlassKeyboardService : InputMethodService() {
     }
 
     private fun finishWord(ic: InputConnection?) {
+        if (sensitiveInput) return
         val word = currentWord()
         if (word.length < 2) return
         val previous = previousWord()
@@ -617,6 +639,7 @@ class GlassKeyboardService : InputMethodService() {
 
     /** Swipe typing: the letters the finger passed over become the best matching word. */
     private fun commitGlide(path: String, replaceFirst: Boolean) {
+        if (sensitiveInput) return
         val ic = currentInputConnection ?: return
         val word = dictionary().glide(path) ?: return
         if (replaceFirst) ic.deleteSurroundingText(1, 0)
@@ -632,6 +655,7 @@ class GlassKeyboardService : InputMethodService() {
     }
 
     private fun pickSuggestion(i: Int) {
+        if (sensitiveInput) return
         val s = suggestions.getOrNull(i) ?: return
         val ic = currentInputConnection ?: return
         val typed = currentWord()
@@ -662,6 +686,7 @@ class GlassKeyboardService : InputMethodService() {
 
     /** Inserts the current clipboard text, if there is any. */
     private fun pasteClipboard() {
+        if (sensitiveInput) return
         val clipboard = getSystemService(ClipboardManager::class.java) ?: return
         val text = clipboard.primaryClip?.takeIf { it.itemCount > 0 }
             ?.getItemAt(0)?.coerceToText(this)?.toString()
@@ -699,7 +724,7 @@ class GlassKeyboardService : InputMethodService() {
     }
 
     private fun updateSuggestions() {
-        val enabled = Prefs.bool(this, Prefs.SUGGEST) && mode == Mode.LETTERS
+        val enabled = !sensitiveInput && Prefs.bool(this, Prefs.SUGGEST) && mode == Mode.LETTERS
         suggestions = if (!enabled) {
             emptyList()
         } else {
