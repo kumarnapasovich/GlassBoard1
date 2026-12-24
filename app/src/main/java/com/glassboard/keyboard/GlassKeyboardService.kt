@@ -627,7 +627,7 @@ class GlassKeyboardService : InputMethodService() {
                             val out = if (word[0].isUpperCase()) fixed.replaceFirstChar { it.uppercase() } else fixed
                             active.deleteSurroundingText(word.length + 1, 0)
                             active.commitText("$out ", 1)
-                            engine.learn(fixed, previous)
+                            learnAsync(fixed, previous)
                             updateSuggestions()
                         }
                     }
@@ -651,7 +651,7 @@ class GlassKeyboardService : InputMethodService() {
         val lead = if (before.isNotEmpty() && !before[0].isWhitespace()) " " else ""
         feedback(ClickSound.Kind.LETTER)
         ic.commitText("$lead$out ", 1)
-        typingEngine().learn(word, previous)
+        learnAsync(word, previous)
         lastSpaceTap = 0L
         afterCommit()
     }
@@ -665,7 +665,7 @@ class GlassKeyboardService : InputMethodService() {
         ic.deleteSurroundingText(typed.length, 0)
         val fixed = if (typed.isNotEmpty() && typed[0].isUpperCase()) s.replaceFirstChar { it.uppercase() } else s
         ic.commitText("$fixed ", 1)
-        typingEngine().learn(fixed, previous)
+        learnAsync(fixed, previous)
         lastSpaceTap = 0L
         afterCommit()
     }
@@ -688,6 +688,12 @@ class GlassKeyboardService : InputMethodService() {
         feedback(ClickSound.Kind.LETTER)
         currentInputConnection?.commitText(text, 1)
         afterCommit()
+    }
+
+    /** Dictionary ranking and persistence can be expensive; serialize them off the input thread. */
+    private fun learnAsync(word: String, previous: String) {
+        val engine = typingEngine()
+        typingExecutor.execute { engine.learn(word, previous) }
     }
 
     private fun deleteOne() {
