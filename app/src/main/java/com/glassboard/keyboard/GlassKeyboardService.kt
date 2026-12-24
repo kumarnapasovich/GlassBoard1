@@ -723,8 +723,13 @@ class GlassKeyboardService : InputMethodService() {
         val dict = dictionary()
         val engine = typingEngine()
         val lower = word.lowercase()
-        if (Prefs.bool(this, Prefs.AUTOCORRECT) && word.length >= 3 && !dict.contains(lower)) {
-            val fixed = engine.correct(lower)
+        val protectedCapitalization = word.firstOrNull()?.isUpperCase() == true && previous.isNotEmpty()
+        if (Prefs.bool(this, Prefs.AUTOCORRECT) &&
+            word.length >= 3 &&
+            !protectedCapitalization &&
+            !dict.contains(lower)
+        ) {
+            val fixed = engine.correct(lower, previous)
             if (fixed != null) {
                 val out = if (word[0].isUpperCase()) fixed.replaceFirstChar { it.uppercase() } else fixed
                 ic?.deleteSurroundingText(word.length, 0)
