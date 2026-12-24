@@ -638,9 +638,15 @@ class GlassKeyboardService : InputMethodService() {
         val previous = previousWord()
         feedback(ClickSound.Kind.LETTER)
         ic.deleteSurroundingText(typed.length, 0)
-        val fixed = if (typed.isNotEmpty() && typed[0].isUpperCase()) s.replaceFirstChar { it.uppercase() } else s
+        val fixed = if (typed.isNotEmpty() && typed[0].isUpperCase()) {
+            s.replaceFirstChar { it.uppercase() }
+        } else s
         ic.commitText("$fixed ", 1)
-        typingEngine().learn(fixed, previous)
+        if (fixed.any(Char::isWhitespace)) {
+            typingEngine().learnPhrase(fixed, previous)
+        } else {
+            typingEngine().learn(fixed, previous)
+        }
         lastSpaceTap = 0L
         afterCommit()
     }
@@ -698,7 +704,13 @@ class GlassKeyboardService : InputMethodService() {
             emptyList()
         } else {
             val typed = currentWord()
-            val ranked = typingEngine().suggest(typed, previousWord(), 3)
+            val engine = typingEngine()
+            val previous = previousWord()
+            val ranked = if (typed.isEmpty()) {
+                engine.suggestPhrases("", previous, 3)
+            } else {
+                engine.suggest(typed, previous, 3)
+            }
             if (typed.isEmpty()) ranked else {
                 (listOf(typed) + ranked.filterNot { it.equals(typed, ignoreCase = true) }).take(3)
             }
