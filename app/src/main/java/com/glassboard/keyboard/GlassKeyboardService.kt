@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.TransitionDrawable
 import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.os.Handler
@@ -94,7 +95,7 @@ class GlassKeyboardService : InputMethodService() {
                 val sampled = ScreenProbe.dark
                 if (sampled != null && sampled != lookDark) {
                     loadSettings()
-                    render()
+                    render(animated = true)
                 } else {
                     val tint = ScreenProbe.tint
                     val previous = look.edgeColor
@@ -107,8 +108,7 @@ class GlassKeyboardService : InputMethodService() {
                     if (changedEnough && now - lastTintRefreshAt >= 1400L) {
                         look = Look(this@GlassKeyboardService)
                         factory = KeyFactory(look)
-                        root.background = factory.panel()
-                        render()
+                        render(animated = true)
                         lastTintRefreshAt = now
                     }
                 }
@@ -256,9 +256,23 @@ class GlassKeyboardService : InputMethodService() {
 
     // ---------- rendering ----------
 
+    private fun setPanelBackground(animated: Boolean) {
+        val next = factory.panel()
+        val previous = root.background
+        if (!animated || previous == null) {
+            root.background = next
+            return
+        }
+        val transition = TransitionDrawable(arrayOf(previous, next)).apply {
+            isCrossFadeEnabled = true
+        }
+        root.background = transition
+        transition.startTransition(240)
+    }
+
     private fun render(animated: Boolean = false) {
         dismissPopup()
-        root.background = factory.panel()
+        setPanelBackground(animated)
         fadeView.background = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(Color.TRANSPARENT, if (look.dark) Color.BLACK else Color.rgb(0xF2, 0xF2, 0xF7))
