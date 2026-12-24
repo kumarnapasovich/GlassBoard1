@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">GlassBoard</string>
+    <string name="a11y_description">Считает яркость экрана под клавиатурой, чтобы выбрать светлую или тёмную тему. Ничего не сохраняет и не передаёт.</string>
 </resources>

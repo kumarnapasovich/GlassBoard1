@@ -82,6 +82,26 @@ class GlassKeyboardService : InputMethodService() {
         }
     }
 
+    private var lookDark: Boolean? = null
+    private var swiped = false
+
+    /** Every second: if the brightness behind the keys changed side, rebuild the keys in the other theme. */
+    private val adaptTick = object : Runnable {
+        override fun run() {
+            if (Prefs.bool(this@GlassKeyboardService, Prefs.ADAPTIVE) && ::keysBox.isInitialized) {
+                val loc = IntArray(2)
+                keysBox.getLocationOnScreen(loc)
+                ScreenProbe.sampleTop = loc[1]
+                val sampled = ScreenProbe.dark
+                if (sampled != null && sampled != lookDark) {
+                    loadSettings()
+                    render()
+                }
+                handler.postDelayed(this, 900L)
+            }
+        }
+    }
+
     private val longPress = Runnable { onLongPress() }
 
     override fun onCreateInputView(): View {
@@ -135,6 +155,9 @@ class GlassKeyboardService : InputMethodService() {
         super.onStartInputView(info, restarting)
         loadSettings()
         applyGlassWindow()
+        ScreenProbe.active = Prefs.bool(this, Prefs.ADAPTIVE)
+        handler.removeCallbacks(adaptTick)
+        handler.post(adaptTick)
         mode = Mode.LETTERS
         capsLock = false
         accentChoices = null
@@ -149,6 +172,7 @@ class GlassKeyboardService : InputMethodService() {
 
     override fun onFinishInputView(finishingInput: Boolean) {
         handler.removeCallbacksAndMessages(null)
+        ScreenProbe.active = false
         dismissPopup()
         super.onFinishInputView(finishingInput)
     }
@@ -161,6 +185,7 @@ class GlassKeyboardService : InputMethodService() {
 
     private fun loadSettings() {
         look = Look(this)
+        lookDark = look.dark
         factory = KeyFactory(look)
         longPressMs = Prefs.int(this, Prefs.LONG_PRESS).toLong()
         popupEnabled = Prefs.bool(this, Prefs.POPUP)
@@ -339,7 +364,7 @@ class GlassKeyboardService : InputMethodService() {
 
     private fun onKeysTouch(e: MotionEvent): Boolean {
         if (mode == Mode.EMOJI) return false
-        val slop = dp(18).toFloat()
+        val slop = dp(24).toFloat()
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 val v = hitKey(e.x, e.y) ?: return true
@@ -351,6 +376,7 @@ class GlassKeyboardService : InputMethodService() {
                 spaceLastX = e.x
                 spaceMoved = false
                 cancelled = false
+                swiped = false
                 longFired = false
                 glidePath.setLength(0)
                 if (mode == Mode.LETTERS && token.length == 1 && token[0].isLetter()) glidePath.append(token)
@@ -384,11 +410,14 @@ class GlassKeyboardService : InputMethodService() {
                         sendDownUpKeyEvents(if (dx > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT)
                         spaceLastX = e.x
                     }
-                } else if (!cancelled && (abs(e.x - downX) > slop || abs(e.y - downY) > slop)) {
-                    cancelled = true
-                    press(v, false)
+                } else if (!swiped && (abs(e.x - downX) > slop || abs(e.y - downY) > slop)) {
+                    swiped = true
                     dismissPopup()
                     handler.removeCallbacks(longPress)
+                    if (!(token.length == 1 && token[0].isLetter())) {
+                        cancelled = true
+                        press(v, false)
+                    }
                 }
             }
             MotionEvent.ACTION_UP -> {
@@ -399,7 +428,7 @@ class GlassKeyboardService : InputMethodService() {
                 dismissPopup()
                 if (v != null && token != null) {
                     press(v, false)
-                    if (cancelled && glidePath.length >= 3 && mode == Mode.LETTERS && !longFired) {
+                    if (swiped && glidePath.length >= 3 && mode == Mode.LETTERS && !longFired) {
                         commitGlide()
                     } else if (!cancelled && !longFired) {
                         when (token) {

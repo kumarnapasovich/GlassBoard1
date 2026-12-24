@@ -151,6 +151,15 @@ class MainActivity : Activity() {
             )
         }
 
+        card(dark, "Адаптивный цвет по экрану") { box ->
+            box.addView(label("Клавиатура смотрит на яркость экрана под собой и сама выбирает светлую или тёмную тему. Нужна служба доступности: она только считает яркость и ничего не сохраняет.", 13f, muted(dark)))
+            box.addView(switchRow("Подстраивать под экран", Prefs.ADAPTIVE, dark))
+            box.addView(label(if (ScreenProbe.connected) "Служба включена" else "Служба выключена", 13f, muted(dark)))
+            box.addView(actionButton("Открыть настройки доступности") {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            })
+        }
+
         card(dark, "Текст") { box ->
             box.addView(switchRow("Подсказки слов", Prefs.SUGGEST, dark))
             box.addView(switchRow("Автоисправление опечаток", Prefs.AUTOCORRECT, dark))

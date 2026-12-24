@@ -24,6 +24,7 @@ object Prefs {
     const val POPUP = "popup"              // letter preview bubble
     const val LONG_PRESS = "long_press"    // ms, 200..700
     const val NUMBER_ROW = "number_row"    // digits row above the letters
+    const val ADAPTIVE = "adaptive_color"  // pick light or dark from the screen behind the keys
 
     // Typing
     const val AUTO_CAP = "auto_cap"
@@ -47,7 +48,7 @@ object Prefs {
         ACCENT_HUE to 210,
         OPACITY to 60,
         BLUR to 70,
-        KEY_HEIGHT to 44,
+        KEY_HEIGHT to 46,
         KEY_RADIUS to 8,
         KEY_GAP to 3,
         KEY_STYLE to 3,
@@ -58,6 +59,7 @@ object Prefs {
         POPUP to true,
         LONG_PRESS to 400,
         NUMBER_ROW to false,
+        ADAPTIVE to false,
         AUTO_CAP to true,
         DOUBLE_SPACE to true,
         SUGGEST to true,

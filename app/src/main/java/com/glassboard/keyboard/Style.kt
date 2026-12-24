@@ -74,7 +74,10 @@ class Look(ctx: Context) {
     fun dp(v: Int): Int = (v * density).toInt()
     fun dpF(v: Int): Float = v * density
 
-    val dark = Style.isDark(ctx)
+    val dark = run {
+        val sampled = ScreenProbe.dark
+        if (Prefs.bool(ctx, Prefs.ADAPTIVE) && sampled != null) sampled else Style.isDark(ctx)
+    }
     val keyHeight = Prefs.int(ctx, Prefs.KEY_HEIGHT)
     val radius = Prefs.int(ctx, Prefs.KEY_RADIUS)
     val gap = Prefs.int(ctx, Prefs.KEY_GAP)

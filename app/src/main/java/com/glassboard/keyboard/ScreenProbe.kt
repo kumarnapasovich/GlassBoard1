@@ -1,0 +1,105 @@
+package com.glassboard.keyboard
+
+import android.accessibilityservice.AccessibilityService
+import android.content.Intent
+import android.graphics.Bitmap
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.Display
+import android.view.accessibility.AccessibilityEvent
+import java.util.concurrent.Executors
+
+/** Shared between the keyboard and the screen service. Positions are screen pixels, luminance 0..255. */
+object ScreenProbe {
+    @Volatile var connected = false
+    @Volatile var active = false
+    @Volatile var sampleTop = -1
+    @Volatile var dark: Boolean? = null
+    @Volatile var luminance = -1.0
+
+    /** Hysteresis: the theme only flips when the brightness clearly crosses the other threshold. */
+    fun update(lum: Double) {
+        if (lum < 0) return
+        luminance = lum
+        dark = when (dark) {
+            null -> lum < 128
+            true -> lum > 150 == false
+            false -> lum < 106
+        }
+    }
+}
+
+/**
+ * Takes a screenshot a few times a second while the keyboard is open and reads how bright
+ * the app above the keys is. It keeps only one number and never stores the image.
+ */
+class ScreenProbeService : AccessibilityService() {
+    private val handler = Handler(Looper.getMainLooper())
+    private val executor = Executors.newSingleThreadExecutor()
+    private val tick = object : Runnable {
+        override fun run() {
+            if (ScreenProbe.active) capture()
+            handler.postDelayed(this, 800L)
+        }
+    }
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        ScreenProbe.connected = true
+        handler.post(tick)
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+
+    override fun onInterrupt() = Unit
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        handler.removeCallbacks(tick)
+        ScreenProbe.connected = false
+        ScreenProbe.dark = null
+        return super.onUnbind(intent)
+    }
+
+    private fun capture() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val top = ScreenProbe.sampleTop
+        if (top <= 0) return
+        takeScreenshot(Display.DEFAULT_DISPLAY, executor, object : TakeScreenshotCallback {
+            override fun onSuccess(result: ScreenshotResult) {
+                try {
+                    val hw = Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace) ?: return
+                    val soft = hw.copy(Bitmap.Config.ARGB_8888, false)
+                    hw.recycle()
+                    if (soft != null) {
+                        ScreenProbe.update(sample(soft, top))
+                        soft.recycle()
+                    }
+                } finally {
+                    result.hardwareBuffer.close()
+                }
+            }
+
+            override fun onFailure(errorCode: Int) = Unit
+        })
+    }
+
+    /** Average brightness of the strip just above the keyboard. */
+    private fun sample(bmp: Bitmap, top: Int): Double {
+        val y0 = (top - 300).coerceIn(0, bmp.height - 1)
+        val y1 = (top - 8).coerceIn(y0, bmp.height - 1)
+        var sum = 0.0
+        var n = 0
+        var y = y0
+        while (y <= y1) {
+            var x = 0
+            while (x < bmp.width) {
+                sum += Style.luminance(bmp.getPixel(x, y))
+                n++
+                x += 12
+            }
+            y += 12
+        }
+        return if (n == 0) -1.0 else sum / n
+    }
+}
