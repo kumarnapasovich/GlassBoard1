@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.provider.Settings
@@ -47,7 +48,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        updateStatus()
+        if (::status.isInitialized) updateStatus()
     }
 
     private fun buildUi(dark: Boolean) {
@@ -72,13 +73,15 @@ class MainActivity : Activity() {
             })
         }
 
+        card(dark, "Языки") { box ->
+            box.addView(label("Языки для переключения кнопкой 🌐", 13f, muted(dark)))
+            box.addView(spacer())
+            box.addView(multiChipRow(dark))
+        }
+
         card(dark, "Тема") { box ->
             box.addView(
-                chipRow(
-                    listOf("Системная", "Светлая", "Тёмная"),
-                    Prefs.int(this, Prefs.THEME),
-                    dark
-                ) { i ->
+                chipRow(listOf("Системная", "Светлая", "Тёмная"), Prefs.int(this, Prefs.THEME), dark) { i ->
                     Prefs.setInt(this, Prefs.THEME, i)
                     recreate()
                 }
@@ -104,14 +107,36 @@ class MainActivity : Activity() {
             )
         }
 
-        card(dark, "Клавиатура") { box ->
-            box.addView(label("Размер клавиш", 15f, primary(dark)))
+        card(dark, "Кнопки") { box ->
+            box.addView(label("Размер", 15f, primary(dark)))
             box.addView(spacer())
             box.addView(
                 chipRow(listOf("Малые", "Средние", "Большие"), Prefs.int(this, Prefs.KEY_HEIGHT), dark) { i ->
                     Prefs.setInt(this, Prefs.KEY_HEIGHT, i)
                 }
             )
+            box.addView(spacer())
+            box.addView(label("Стиль", 15f, primary(dark)))
+            box.addView(spacer())
+            box.addView(
+                chipRow(listOf("Стекло", "Матовые", "Контур"), Prefs.int(this, Prefs.KEY_STYLE), dark) { i ->
+                    Prefs.setInt(this, Prefs.KEY_STYLE, i)
+                }
+            )
+            box.addView(spacer())
+            box.addView(label("Форма", 15f, primary(dark)))
+            box.addView(spacer())
+            box.addView(
+                chipRow(listOf("Скругл.", "Капсула", "Квадрат"), Prefs.int(this, Prefs.KEY_SHAPE), dark) { i ->
+                    Prefs.setInt(this, Prefs.KEY_SHAPE, i)
+                }
+            )
+            box.addView(seekRow("Размер шрифта", Prefs.KEY_FONT, 30, " sp", dark, minValue = 14))
+        }
+
+        card(dark, "Текст") { box ->
+            box.addView(switchRow("Подсказки слов", Prefs.SUGGEST, dark))
+            box.addView(switchRow("Автоисправление опечаток", Prefs.AUTOCORRECT, dark))
             box.addView(switchRow("Предпросмотр буквы", Prefs.POPUP, dark))
             box.addView(switchRow("Заглавная после точки", Prefs.AUTO_CAP, dark))
             box.addView(switchRow("Двойной пробел ставит точку", Prefs.DOUBLE_SPACE, dark))
@@ -139,6 +164,7 @@ class MainActivity : Activity() {
         content.addView(
             label(
                 "Изменения фона и клавиш применяются при следующем открытии клавиатуры. " +
+                    "Словари базовые; клавиатура учит слова, которые вы печатаете. " +
                     "GlassBoard не использует интернет.",
                 13f,
                 muted(dark)
@@ -172,23 +198,12 @@ class MainActivity : Activity() {
         content.addView(box, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
     }
 
+    /** Single choice: one chip is selected. */
     private fun chipRow(labels: List<String>, selected: Int, dark: Boolean, onSelect: (Int) -> Unit): View {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val chips = labels.map { text ->
-            TextView(this).apply {
-                this.text = text
-                textSize = 14f
-                gravity = Gravity.CENTER
-                setPadding(dp(14), dp(8), dp(14), dp(8))
-            }
-        }
+        val chips = labels.map { text -> makeChip(text, dark) }
         fun paint(sel: Int) {
-            chips.forEachIndexed { i, chip ->
-                val on = i == sel
-                chip.setTextColor(if (on) Color.WHITE else primary(dark))
-                chip.background = if (on) roundRect(Style.accent(this), 20)
-                else roundRect(if (dark) c(0x26FFFFFF) else c(0x66FFFFFF), 20)
-            }
+            chips.forEachIndexed { i, chip -> paintChip(chip, i == sel, dark) }
         }
         chips.forEachIndexed { i, chip ->
             chip.setOnClickListener {
@@ -204,17 +219,63 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun seekRow(title: String, key: String, maxValue: Int, unit: String, dark: Boolean): View {
+    /** Several languages can be on at once. The last enabled language cannot be turned off. */
+    private fun multiChipRow(dark: Boolean): View {
+        val selected = Prefs.str(this, Prefs.LANGS).split(",").filter { it.isNotEmpty() }.toMutableSet()
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val codes = Layouts.ALL.keys.toList()
+        val chips = codes.map { code -> makeChip(Layouts.ALL.getValue(code).title, dark) }
+        chips.forEachIndexed { i, chip ->
+            val code = codes[i]
+            paintChip(chip, code in selected, dark)
+            chip.setOnClickListener {
+                if (code in selected) {
+                    if (selected.size > 1) selected.remove(code)
+                } else {
+                    selected.add(code)
+                }
+                Prefs.setStr(this, Prefs.LANGS, Layouts.ALL.keys.filter { it in selected }.joinToString(","))
+                chips.forEachIndexed { j, c -> paintChip(c, codes[j] in selected, dark) }
+            }
+            row.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { setMargins(0, 0, dp(8), 0) })
+        }
+        return HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(row)
+        }
+    }
+
+    private fun makeChip(text: String, dark: Boolean): TextView = TextView(this).apply {
+        this.text = text
+        textSize = 14f
+        gravity = Gravity.CENTER
+        setPadding(dp(14), dp(8), dp(14), dp(8))
+    }
+
+    private fun paintChip(chip: TextView, on: Boolean, dark: Boolean) {
+        chip.setTextColor(if (on) Color.WHITE else primary(dark))
+        chip.background = if (on) roundRect(Style.accent(this), 20)
+        else roundRect(if (dark) c(0x26FFFFFF) else c(0x66FFFFFF), 20)
+    }
+
+    private fun seekRow(
+        title: String,
+        key: String,
+        maxValue: Int,
+        unit: String,
+        dark: Boolean,
+        minValue: Int = 0
+    ): View {
         val value = label("", 14f, muted(dark))
         val bar = SeekBar(this).apply {
-            max = maxValue
-            progress = Prefs.int(this@MainActivity, key)
+            max = maxValue - minValue
+            progress = Prefs.int(this@MainActivity, key) - minValue
         }
-        value.text = "${bar.progress}$unit"
+        value.text = "${bar.progress + minValue}$unit"
         bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
-                value.text = "$p$unit"
-                if (fromUser) Prefs.setInt(this@MainActivity, key, p)
+                value.text = "${p + minValue}$unit"
+                if (fromUser) Prefs.setInt(this@MainActivity, key, p + minValue)
             }
             override fun onStartTrackingTouch(s: SeekBar?) {}
             override fun onStopTrackingTouch(s: SeekBar?) {}
@@ -260,7 +321,7 @@ class MainActivity : Activity() {
         this.text = text
         textSize = size
         setTextColor(color)
-        if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+        if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     }
 
     private fun spacer(): View = View(this).apply { minimumHeight = dp(8) }

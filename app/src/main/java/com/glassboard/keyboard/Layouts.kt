@@ -1,28 +1,98 @@
 package com.glassboard.keyboard
 
 /**
- * Key layouts. Special keys are tokens: SHIFT, BACK, GLOBE, SPACE, ENTER, 123, ABC, #+=.
+ * Keyboard layouts. Special keys are tokens: SHIFT, BACK, GLOBE, SPACE, ENTER,
+ * 123, ABC, #+=, EMOJI.
  */
 object Layouts {
-    /** Short code for the header and full name on the space bar. */
-    val LANGUAGES = listOf("EN" to "English", "RU" to "Русский", "PL" to "Polski")
+    class Lang(
+        val code: String,
+        val short: String,
+        val title: String,
+        val rows: List<List<String>>,
+        val accents: Map<String, List<String>> = emptyMap()
+    ) {
+        /** Letters on the keyboard, used for typo correction. */
+        val alphabet: String
+            get() = rows.flatten().filter { it.length == 1 && it[0].isLetter() }.joinToString("")
+    }
 
-    const val PL_INDEX = 2
-
-    private val LATIN = listOf(
+    private val QWERTY = listOf(
         listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p"),
         listOf("a", "s", "d", "f", "g", "h", "j", "k", "l"),
-        listOf("SHIFT", "z", "x", "c", "v", "b", "n", "m", "BACK")
+        row3(listOf("z", "x", "c", "v", "b", "n", "m"))
     )
 
-    private val CYRILLIC = listOf(
-        listOf("й", "ц", "у", "к", "е", "н", "г", "ш", "щ", "з", "х"),
-        listOf("ф", "ы", "в", "а", "п", "р", "о", "л", "д", "ж", "э"),
-        listOf("SHIFT", "я", "ч", "с", "м", "и", "т", "ь", "б", "ю", "BACK")
+    private fun row3(letters: List<String>): List<String> = listOf("SHIFT") + letters + listOf("BACK")
+
+    private val ALL_LANGS = listOf(
+        Lang("en", "EN", "English", QWERTY),
+        Lang(
+            "ru", "RU", "Русский",
+            listOf(
+                listOf("й", "ц", "у", "к", "е", "н", "г", "ш", "щ", "з", "х"),
+                listOf("ф", "ы", "в", "а", "п", "р", "о", "л", "д", "ж", "э"),
+                row3(listOf("я", "ч", "с", "м", "и", "т", "ь", "б", "ю"))
+            )
+        ),
+        Lang(
+            "pl", "PL", "Polski", QWERTY,
+            mapOf(
+                "a" to listOf("ą"), "c" to listOf("ć"), "e" to listOf("ę"), "l" to listOf("ł"),
+                "n" to listOf("ń"), "o" to listOf("ó"), "s" to listOf("ś"), "z" to listOf("ź", "ż")
+            )
+        ),
+        Lang(
+            "uk", "UK", "Українська",
+            listOf(
+                listOf("й", "ц", "у", "к", "е", "н", "г", "ш", "щ", "з", "х"),
+                listOf("ф", "і", "в", "а", "п", "р", "о", "л", "д", "ж", "є"),
+                row3(listOf("я", "ч", "с", "м", "и", "т", "ь", "б", "ю", "ї"))
+            )
+        ),
+        Lang(
+            "de", "DE", "Deutsch",
+            listOf(
+                listOf("q", "w", "e", "r", "t", "z", "u", "i", "o", "p", "ü"),
+                listOf("a", "s", "d", "f", "g", "h", "j", "k", "l", "ö", "ä"),
+                row3(listOf("y", "x", "c", "v", "b", "n", "m"))
+            ),
+            mapOf("s" to listOf("ß"))
+        ),
+        Lang(
+            "es", "ES", "Español",
+            listOf(
+                listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p"),
+                listOf("a", "s", "d", "f", "g", "h", "j", "k", "l", "ñ"),
+                row3(listOf("z", "x", "c", "v", "b", "n", "m"))
+            ),
+            mapOf(
+                "a" to listOf("á"), "e" to listOf("é"), "i" to listOf("í"),
+                "o" to listOf("ó"), "u" to listOf("ú", "ü")
+            )
+        ),
+        Lang(
+            "fr", "FR", "Français",
+            listOf(
+                listOf("a", "z", "e", "r", "t", "y", "u", "i", "o", "p"),
+                listOf("q", "s", "d", "f", "g", "h", "j", "k", "l", "m"),
+                row3(listOf("w", "x", "c", "v", "b", "n"))
+            ),
+            mapOf(
+                "a" to listOf("à", "â", "æ"), "e" to listOf("é", "è", "ê", "ë"), "i" to listOf("î", "ï"),
+                "o" to listOf("ô", "œ"), "u" to listOf("ù", "û", "ü"), "c" to listOf("ç"), "y" to listOf("ÿ")
+            )
+        )
     )
 
-    /** Letter layouts, indexed like LANGUAGES. */
-    val LETTERS: List<List<List<String>>> = listOf(LATIN, CYRILLIC, LATIN)
+    val ALL: Map<String, Lang> = ALL_LANGS.associateBy { it.code }
+
+    /** Languages enabled in settings, in the fixed display order. Never empty. */
+    fun enabled(codes: String): List<Lang> {
+        val wanted = codes.split(",").map { it.trim() }.toSet()
+        val list = ALL_LANGS.filter { it.code in wanted }
+        return if (list.isEmpty()) listOf(ALL.getValue("en")) else list
+    }
 
     val SYMBOLS1 = listOf(
         listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0"),
@@ -36,17 +106,5 @@ object Layouts {
         listOf("123", ".", ",", "?", "!", "'", "BACK")
     )
 
-    /** Polish diacritics, offered on long-press of the base letter. */
-    val ACCENTS: Map<String, List<String>> = mapOf(
-        "a" to listOf("ą"),
-        "c" to listOf("ć"),
-        "e" to listOf("ę"),
-        "l" to listOf("ł"),
-        "n" to listOf("ń"),
-        "o" to listOf("ó"),
-        "s" to listOf("ś"),
-        "z" to listOf("ź", "ż")
-    )
-
-    val SPECIAL = setOf("SHIFT", "BACK", "GLOBE", "SPACE", "ENTER", "123", "ABC", "#+=")
+    val SPECIAL = setOf("SHIFT", "BACK", "GLOBE", "SPACE", "ENTER", "123", "ABC", "#+=", "EMOJI")
 }
