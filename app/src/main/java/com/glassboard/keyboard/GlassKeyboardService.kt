@@ -42,6 +42,8 @@ class GlassKeyboardService : InputMethodService() {
     private lateinit var look: Look
     private lateinit var factory: KeyFactory
     private val suggestViews = mutableListOf<TextView>()
+    private lateinit var undoView: TextView
+    private var lastCorrection: Pair<String, String>? = null
     private var suggestions: List<String> = emptyList()
 
     private val handler = Handler(Looper.getMainLooper())
@@ -164,6 +166,14 @@ class GlassKeyboardService : InputMethodService() {
             },
             LinearLayout.LayoutParams(dp(44), -1)
         )
+        undoView = TextView(this).apply {
+            text = ""
+            textSize = 18f
+            gravity = Gravity.CENTER
+            setOnClickListener { undoLastCorrection() }
+        }
+        suggestBar.addView(undoView, LinearLayout.LayoutParams(dp(34), -1))
+        renderUndoView()
         keysBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setOnTouchListener { _, e -> onKeysTouch(e) }
@@ -539,6 +549,7 @@ class GlassKeyboardService : InputMethodService() {
     // ---------- input ----------
 
     private fun onKey(k: String) {
+        if (k.length == 1 && k[0].isLetter()) clearCorrectionUndo()
         dismissPopup()
         if (mode == Mode.SEARCH) {
             when {
@@ -666,6 +677,8 @@ class GlassKeyboardService : InputMethodService() {
                             val out = if (word[0].isUpperCase()) fixed.replaceFirstChar { it.uppercase() } else fixed
                             active.deleteSurroundingText(word.length + 1, 0)
                             active.commitText("$out ", 1)
+                            lastCorrection = word to out
+                            renderUndoView()
                             learnAsync(fixed, previous, language, previousPreviousWord())
                             updateSuggestions()
                         }
@@ -700,6 +713,7 @@ class GlassKeyboardService : InputMethodService() {
         val ic = currentInputConnection ?: return
         val typed = currentWord()
         val previous = previousWord()
+        clearCorrectionUndo()
         feedback(ClickSound.Kind.LETTER)
         ic.deleteSurroundingText(typed.length, 0)
         val fixed = if (typed.isNotEmpty() && typed[0].isUpperCase()) s.replaceFirstChar { it.uppercase() } else s
@@ -881,6 +895,7 @@ class GlassKeyboardService : InputMethodService() {
     }
 
     private fun deleteOne() {
+        clearCorrectionUndo()
         if (mode == Mode.SEARCH) {
             emojiQuery = emojiQuery.dropLast(1)
             fillSearch()
@@ -981,6 +996,36 @@ class GlassKeyboardService : InputMethodService() {
             tv.setTextColor(look.textColor)
             tv.typeface = if (i == 1) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
         }
+    }
+
+    private fun renderUndoView() {
+        if (!::undoView.isInitialized) return
+        undoView.text = if (lastCorrection != null) "↶" else ""
+        undoView.alpha = if (lastCorrection != null) 1f else 0f
+        undoView.isEnabled = lastCorrection != null
+        undoView.contentDescription = if (lastCorrection != null) "Отменить автозамену" else null
+    }
+
+    private fun clearCorrectionUndo() {
+        if (lastCorrection != null) {
+            lastCorrection = null
+            renderUndoView()
+        }
+    }
+
+    /** Restore the exact word that was replaced by autocorrection, if it is still at the cursor. */
+    private fun undoLastCorrection() {
+        val correction = lastCorrection ?: return
+        val ic = currentInputConnection ?: return
+        val corrected = correction.second
+        val before = ic.getTextBeforeCursor(corrected.length + 1, 0)?.toString()
+        if (before == "$corrected ") {
+            ic.deleteSurroundingText(corrected.length + 1, 0)
+            ic.commitText("${correction.first} ", 1)
+        }
+        lastCorrection = null
+        renderUndoView()
+        updateSuggestions()
     }
 
     private fun needsAutoCap(): Boolean {
