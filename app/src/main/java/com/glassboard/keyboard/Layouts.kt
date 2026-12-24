@@ -1,11 +1,10 @@
 package com.glassboard.keyboard
 
 /**
- * Key layouts. Special keys are written as tokens:
- * SHIFT, BACK, GLOBE, SPACE, ENTER, 123, ABC.
+ * Key layouts. Special keys are tokens: SHIFT, BACK, GLOBE, SPACE, ENTER, 123, ABC, #+=.
  */
 object Layouts {
-    /** Short code shown in the header, and full name shown on the space bar. */
+    /** Short code for the header and full name on the space bar. */
     val LANGUAGES = listOf("EN" to "English", "RU" to "Русский", "PL" to "Polski")
 
     const val PL_INDEX = 2
@@ -25,10 +24,16 @@ object Layouts {
     /** Letter layouts, indexed like LANGUAGES. */
     val LETTERS: List<List<List<String>>> = listOf(LATIN, CYRILLIC, LATIN)
 
-    val SYMBOLS = listOf(
+    val SYMBOLS1 = listOf(
         listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0"),
-        listOf("@", "#", "$", "%", "&", "-", "+", "(", ")", "/"),
-        listOf("=", "*", "\"", "'", ":", ";", "!", "?", "BACK")
+        listOf("-", "/", ":", ";", "(", ")", "$", "&", "@", "\""),
+        listOf("#+=", ".", ",", "?", "!", "'", "BACK")
+    )
+
+    val SYMBOLS2 = listOf(
+        listOf("[", "]", "{", "}", "#", "%", "^", "*", "+", "="),
+        listOf("_", "\\", "|", "~", "<", ">", "€", "£", "¥", "•"),
+        listOf("123", ".", ",", "?", "!", "'", "BACK")
     )
 
     /** Polish diacritics, offered on long-press of the base letter. */
@@ -43,5 +48,5 @@ object Layouts {
         "z" to listOf("ź", "ż")
     )
 
-    val SPECIAL = setOf("SHIFT", "BACK", "GLOBE", "SPACE", "ENTER", "123", "ABC")
+    val SPECIAL = setOf("SHIFT", "BACK", "GLOBE", "SPACE", "ENTER", "123", "ABC", "#+=")
 }
