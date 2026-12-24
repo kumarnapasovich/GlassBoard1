@@ -240,12 +240,15 @@ class MainActivity : Activity() {
             listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p"),
             listOf("a", "s", "d", "f", "g", "h", "j", "k", "l"),
             listOf("SHIFT", "z", "x", "c", "v", "b", "n", "m", "BACK"),
-            listOf("123", "GLOBE", "EMOJI", ",", "SPACE", ".", "ENTER")
+            listOf("123", "EMOJI", ",", "SPACE", ".", "GLOBE", "ENTER")
         ).forEach { keys ->
             panel.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
+                val indent = keys.size == 9 && keys.all { it.length == 1 && it[0].isLetter() }
+                if (indent) addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 0.5f))
                 keys.forEach { k -> addView(previewKey(k, look, f), LinearLayout.LayoutParams(0, dp(look.keyHeight), weightOf(k))) }
+                if (indent) addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 0.5f))
             })
         }
         previewBox.addView(panel, LinearLayout.LayoutParams(-1, -2))
@@ -283,9 +286,10 @@ class MainActivity : Activity() {
     }
 
     private fun weightOf(k: String): Float = when (k) {
-        "SPACE" -> 3.4f
-        "SHIFT", "BACK", "123", "ENTER" -> 1.5f
-        "GLOBE", "EMOJI" -> 1.1f
+        "SPACE" -> 4.2f
+        "SHIFT", "BACK", "123", "ABC", "#+=", "ENTER" -> 1.45f
+        "GLOBE", "EMOJI" -> 0.95f
+        "," , "." -> 0.8f
         else -> 1f
     }
 
