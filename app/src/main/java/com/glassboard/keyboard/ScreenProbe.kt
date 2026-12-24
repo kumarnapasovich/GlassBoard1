@@ -111,7 +111,7 @@ class ScreenProbeService : AccessibilityService() {
             y += 12
         }
         if (n == 0) return -1.0
-        tint = Color.rgb((rs / n).toInt(), (gs / n).toInt(), (bs / n).toInt())
+        ScreenProbe.tint = Color.rgb((rs / n).toInt(), (gs / n).toInt(), (bs / n).toInt())
         return sum / n
     }
 }
