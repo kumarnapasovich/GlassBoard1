@@ -1009,7 +1009,6 @@ class GlassKeyboardService : InputMethodService() {
      * Releasing commits the highlighted variant, so no second tap is required.
      */
     private fun showVariantsPopup(anchor: View, variants: List<String>) {
-        dismissPopup()
         if (anchor.windowToken == null || variants.isEmpty()) return
         val shown = variants.take(8)
         val itemWidth = dp(46)
