@@ -189,6 +189,11 @@ class GlassKeyboardService : InputMethodService() {
 
     override fun onFinishInputView(finishingInput: Boolean) {
         handler.removeCallbacksAndMessages(null)
+        activePointers.values.forEach { press(it.view, false) }
+        activePointers.clear()
+        multiTouchMode = false
+        downView = null
+        downToken = null
         ScreenProbe.active = false
         dismissPopup()
         super.onFinishInputView(finishingInput)
@@ -542,6 +547,7 @@ class GlassKeyboardService : InputMethodService() {
         activePointers[e.getPointerId(index)] = PointerPress(token, v)
         press(v, true)
         feedback(soundFor(token))
+        if (token == "BACK") deleteOne()
     }
 
     private fun finishActivePointer(pointerId: Int) {
@@ -549,8 +555,11 @@ class GlassKeyboardService : InputMethodService() {
         press(active.view, false)
         when (active.token) {
             "BACK" -> Unit // Backspace already deletes once on initial down; repeat is disabled in multi-touch.
-            "SPACE" -> currentInputConnection?.commitText(" ", 1).also { afterCommit() }
-            "ENTER" -> performEnter(currentInputConnection)
+            "SPACE" -> handleSpace(currentInputConnection)
+            "ENTER" -> {
+                performEnter(currentInputConnection)
+                afterCommit()
+            }
             "SHIFT", "123", "ABC", "#+=", "EMOJI", "GLOBE" -> Unit
             else -> if (active.token.length == 1) {
                 // Holding Shift with one finger while tapping a letter with another works too.
