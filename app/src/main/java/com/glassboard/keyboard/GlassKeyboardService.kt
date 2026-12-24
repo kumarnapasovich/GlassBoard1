@@ -411,7 +411,10 @@ class GlassKeyboardService : InputMethodService() {
             if (down) feedback(soundFor(key.token))
         }
 
-        override fun commit(token: String) = onKey(token)
+        override fun commit(token: String) {
+            // Backspace is an action, not text: delete one character (repeat is driven by TouchEngine).
+            if (token == "BACK") deleteOne() else onKey(token)
+        }
 
         override fun preview(key: TouchEngine.Key) {
             if (popupEnabled) showPopup(key.tag as View, displayChar(key.token))
