@@ -712,6 +712,7 @@ class GlassKeyboardService : InputMethodService() {
 
     /** Swipe typing: the letters the finger passed over become the best matching word. */
     private fun commitGlide(path: String, replaceFirst: Boolean) {
+        if (isPasswordField()) return
         val ic = currentInputConnection ?: return
         val word = dictionary().glide(path) ?: return
         if (replaceFirst) ic.deleteSurroundingText(1, 0)
@@ -910,6 +911,7 @@ class GlassKeyboardService : InputMethodService() {
         language: Layouts.Lang = languageForWord(word),
         previousPrevious: String = previousPreviousWord()
     ) {
+        if (isPasswordField()) return
         val engine = typingEngine(language)
         typingExecutor.execute { engine.learn(word, previous, previousPrevious) }
     }
