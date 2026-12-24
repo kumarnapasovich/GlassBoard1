@@ -65,6 +65,8 @@ class ScreenProbeService : AccessibilityService() {
         handler.removeCallbacks(tick)
         ScreenProbe.connected = false
         ScreenProbe.dark = null
+        ScreenProbe.snapshot?.let { if (!it.isRecycled) it.recycle() }
+        ScreenProbe.snapshot = null
         return super.onUnbind(intent)
     }
 
@@ -80,7 +82,16 @@ class ScreenProbeService : AccessibilityService() {
                     hw.recycle()
                     if (soft != null) {
                         ScreenProbe.update(sample(soft, top))
-                        ScreenProbe.snapshot = if (ScreenProbe.panelHeight > 0) snapshotOf(soft, top, ScreenProbe.panelHeight) else null
+                        val nextSnapshot = if (
+                            Prefs.bool(this@ScreenProbeService, Prefs.LIVE_GLASS) &&
+                            Prefs.bool(this@ScreenProbeService, Prefs.ADAPTIVE) &&
+                            ScreenProbe.panelHeight > 0
+                        ) snapshotOf(soft, top, ScreenProbe.panelHeight) else null
+                        val previousSnapshot = ScreenProbe.snapshot
+                        ScreenProbe.snapshot = nextSnapshot
+                        if (previousSnapshot !== nextSnapshot && previousSnapshot?.isRecycled == false) {
+                            previousSnapshot.recycle()
+                        }
                         soft.recycle()
                     }
                 } finally {
@@ -97,7 +108,11 @@ class ScreenProbeService : AccessibilityService() {
         val y0 = (top - h).coerceIn(0, bmp.height - 2)
         val y1 = top.coerceIn(y0 + 1, bmp.height)
         val crop = Bitmap.createBitmap(bmp, 0, y0, bmp.width, y1 - y0)
-        return Bitmap.createScaledBitmap(crop, maxOf(1, crop.width / 4), maxOf(1, crop.height / 4), true)
+        return try {
+            Bitmap.createScaledBitmap(crop, maxOf(1, crop.width / 4), maxOf(1, crop.height / 4), true)
+        } finally {
+            if (crop !== bmp && !crop.isRecycled) crop.recycle()
+        }
     }
 
     /** Average brightness of the strip just above the keyboard. */
