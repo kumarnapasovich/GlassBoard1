@@ -115,6 +115,7 @@ class GlassKeyboardService : InputMethodService() {
 
 
     override fun onCreateInputView(): View {
+        Emoji.load(this)
         suggestBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
