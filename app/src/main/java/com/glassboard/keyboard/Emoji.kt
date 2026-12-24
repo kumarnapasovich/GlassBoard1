@@ -16,6 +16,7 @@ object Emoji {
     @Volatile private var loaded = false
     @Volatile private var entries: List<Entry> = emptyList()
     @Volatile private var categories: List<Pair<String, List<String>>> = emptyList()
+    @Volatile private var russianNames: Map<String, String> = emptyMap()
 
     val CATEGORIES: List<Pair<String, List<String>>>
         get() = categories
@@ -37,6 +38,19 @@ object Emoji {
             // Keep the keyboard usable if an OEM build strips the optional catalog asset.
         }
         entries = parsed
+        val ru = HashMap<String, String>(2200)
+        try {
+            context.applicationContext.assets.open("emoji-names-ru.tsv").bufferedReader(Charsets.UTF_8).useLines { lines ->
+                lines.forEach { line ->
+                    if (line.isBlank() || line.startsWith("#")) return@forEach
+                    val parts = line.split('\t', limit = 2)
+                    if (parts.size == 2) ru[parts[0].replace("\uFE0F", "")] = parts[1]
+                }
+            }
+        } catch (_: Exception) {
+            // English CLDR names remain searchable if localized annotations are unavailable.
+        }
+        russianNames = ru
         val icons = mapOf(
             "Smileys & Emotion" to "😀",
             "People & Body" to "👋",
@@ -62,8 +76,12 @@ object Emoji {
         val q = query.trim().lowercase()
         if (q.isEmpty()) return emptyList()
         return entries.asSequence()
-            .filter { entry -> entry.name.lowercase().split(Regex("[^\\p{L}\\p{N}]+"))
-                .any { it.startsWith(q) } }
+            .filter { entry ->
+                val localized = russianNames[entry.value.replace("\uFE0F", "")].orEmpty()
+                (entry.name + " " + localized).lowercase()
+                    .split(Regex("[^\\p{L}\\p{N}]+"))
+                    .any { it.startsWith(q) }
+            }
             .map { it.value }
             .distinct()
             .take(200)
