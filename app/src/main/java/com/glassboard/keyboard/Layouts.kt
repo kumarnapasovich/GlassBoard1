@@ -117,7 +117,18 @@ object Layouts {
         "\"" to listOf("“", "”", "„"),
         "(" to listOf("[", "{"),
         ")" to listOf("]", "}"),
-        "/" to listOf("\\", "|")
+        "/" to listOf("\\", "|"),
+        "@" to listOf("©", "®", "™"),
+        "$" to listOf("€", "£", "¥", "₽"),
+        "#" to listOf("№"),
+        "%" to listOf("‰"),
+        "+" to listOf("±"),
+        "=" to listOf("≠", "≈"),
+        "<" to listOf("≤", "«"),
+        ">" to listOf("≥", "»"),
+        "^" to listOf("↑"),
+        "|" to listOf("¦"),
+        "€" to listOf("£", "¥", "₽")
     )
 
     /** Digit or symbol shown first when a letter is held down, as in Gboard. */
