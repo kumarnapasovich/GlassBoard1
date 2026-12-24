@@ -54,22 +54,45 @@ class Dictionary(context: Context, private val code: String, private val alphabe
             .toList()
     }
 
-    /** Best known word one edit away from [word] (lowercase), or null. */
-    fun correction(word: String): String? {
-        if (word.length < 2) return null
-        var best: String? = null
-        var bestScore = Int.MIN_VALUE
-        for (candidate in edits1(word)) {
-            if (contains(candidate)) {
-                val s = score(candidate)
-                if (s > bestScore) {
-                    bestScore = s
-                    best = candidate
+    data class CorrectionMatch(val word: String, val edits: Int, val frequency: Int)
+
+    /**
+     * Finds known words one edit away, then expands to two edits only when the
+     * first pass has no match. The bounded expansion avoids scanning the full
+     * dictionary on every space press.
+     */
+    fun correctionCandidates(word: String, limit: Int = 12): List<CorrectionMatch> {
+        if (word.length < 2 || limit <= 0) return emptyList()
+
+        val oneEdit = edits1(word)
+            .asSequence()
+            .filter { contains(it) }
+            .distinct()
+            .map { CorrectionMatch(it, 1, score(it)) }
+            .sortedByDescending { it.frequency }
+            .take(limit)
+            .toList()
+        if (oneEdit.isNotEmpty()) return oneEdit
+
+        val twoEdit = LinkedHashSet<String>()
+        for (intermediate in edits1(word)) {
+            for (candidate in edits1(intermediate)) {
+                if (candidate != word && contains(candidate)) {
+                    twoEdit.add(candidate)
+                    if (twoEdit.size >= 3000) break
                 }
             }
+            if (twoEdit.size >= 3000) break
         }
-        return best
+        return twoEdit
+            .map { CorrectionMatch(it, 2, score(it)) }
+            .sortedByDescending { it.frequency }
+            .take(limit)
     }
+
+    /** Backwards-compatible best one-edit correction. */
+    fun correction(word: String): String? =
+        correctionCandidates(word, 1).firstOrNull()?.takeIf { it.edits == 1 }?.word
 
     /** Swipe typing: the most common word that starts and ends where the path does and follows its letters. */
     fun glide(path: String): String? {
