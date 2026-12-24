@@ -10,6 +10,7 @@ class Dictionary(context: Context, private val code: String, private val alphabe
     private val base = HashMap<String, Int>()
     private val learned = HashMap<String, Int>()
     private var ordered: List<String> = emptyList()
+    private val priorCache = HashMap<String, Map<Char, Double>>()
     private val store = context.getSharedPreferences("learned_words", Context.MODE_PRIVATE)
     private val storeKey = "words_$code"
 
@@ -39,6 +40,33 @@ class Dictionary(context: Context, private val code: String, private val alphabe
 
     private fun rebuild() {
         ordered = (base.keys + learned.keys).toSet().sortedByDescending { score(it) }
+        priorCache.clear()
+    }
+
+    /**
+     * How likely each letter is to come next after [prefix], from the most common
+     * words that continue it. With an empty prefix it gives the usual first letters.
+     * Values sum to 1. Cached per prefix until the word list changes.
+     */
+    fun nextLetters(prefix: String): Map<Char, Double> {
+        val lower = prefix.lowercase()
+        priorCache[lower]?.let { return it }
+        val at = lower.length
+        val words = if (at == 0) ordered.take(400) else completions(lower, 60)
+        val weights = HashMap<Char, Double>()
+        var total = 0.0
+        words.forEachIndexed { rank, w ->
+            if (at < w.length) {
+                val weight = 1.0 / (rank + 4)
+                weights[w[at]] = (weights[w[at]] ?: 0.0) + weight
+                total += weight
+            }
+        }
+        val result: Map<Char, Double> =
+            if (total == 0.0) emptyMap() else weights.mapValues { it.value / total }
+        if (priorCache.size > 64) priorCache.clear()
+        priorCache[lower] = result
+        return result
     }
 
     fun contains(word: String): Boolean = base.containsKey(word) || learned.containsKey(word)

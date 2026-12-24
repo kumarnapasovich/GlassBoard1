@@ -52,14 +52,11 @@ class GlassKeyboardService : InputMethodService() {
     private var lastShiftTap = 0L
     private var lastSpaceTap = 0L
     private var sentenceCaps = false
-    private var longPressMs = 400L
     private var popupEnabled = true
     private var accentChoices: List<String>? = null
     private var popup: PopupWindow? = null
 
-    // Touch state for the whole keyboard surface.
-    // Per-pointer touch state: every finger has its own key, timers and swipe path.
-    private val touches = HashMap<Int, Touch>()
+    // All touch handling lives in TouchEngine; this service only supplies key geometry and acts on decisions.
     // Set when a variant is picked after a long press on a letter that was already typed.
     private var variantReplaces = false
     private var skinChoices: List<String>? = null
@@ -176,8 +173,7 @@ class GlassKeyboardService : InputMethodService() {
 
     override fun onFinishInputView(finishingInput: Boolean) {
         handler.removeCallbacksAndMessages(null)
-        touches.values.forEach { press(it.view, false) }
-        touches.clear()
+        touchEngine.cancelAll()
         ScreenProbe.active = false
         dismissPopup()
         super.onFinishInputView(finishingInput)
@@ -193,7 +189,9 @@ class GlassKeyboardService : InputMethodService() {
         look = Look(this)
         lookDark = look.dark
         factory = KeyFactory(look)
-        longPressMs = Prefs.int(this, Prefs.LONG_PRESS).toLong()
+        touchEngine.longPressMs = Prefs.int(this, Prefs.LONG_PRESS).toLong()
+        touchEngine.slopPx = dp(24).toFloat()
+        touchEngine.stepPx = dp(9).toFloat()
         popupEnabled = Prefs.bool(this, Prefs.POPUP)
         enabledLangs = Layouts.enabled(Prefs.str(this, Prefs.LANGS))
         if (lang !in enabledLangs.indices) lang = 0
@@ -369,56 +367,65 @@ class GlassKeyboardService : InputMethodService() {
         else -> 1f
     }
 
-    // ---------- touch: one handler for the whole key area ----------
+    // ---------- touch: TouchEngine decides, this section gives it keys and acts on results ----------
 
-    /** Finds the key under the finger; if the finger is between keys, the nearest one wins. */
-    private fun hitKey(x: Float, y: Float): View? {
-        var bestRow: LinearLayout? = null
-        var bestDy = Float.MAX_VALUE
+    private val touchEngine: TouchEngine by lazy {
+        TouchEngine(
+            handler = handler,
+            keys = ::touchKeys,
+            prefix = ::currentWord,
+            prior = { dictionary().nextLetters(it) },
+            sink = touchSink
+        )
+    }
+
+    /** Every key currently on screen, in pixels relative to the key area. */
+    private fun touchKeys(): List<TouchEngine.Key> {
+        val out = ArrayList<TouchEngine.Key>()
         for (i in 0 until keysBox.childCount) {
             val row = keysBox.getChildAt(i) as? LinearLayout ?: continue
             if (row.tag != "row") continue
             val cy = row.top + row.height / 2f
-            val d = abs(y - cy)
-            if (d < bestDy) {
-                bestDy = d
-                bestRow = row
+            for (j in 0 until row.childCount) {
+                val key = row.getChildAt(j)
+                val token = key.tag as? String ?: continue // Skip the visual gutters of centred rows.
+                val letter = if (mode == Mode.LETTERS && token.length == 1 && token[0].isLetter()) token[0] else null
+                out += TouchEngine.Key(
+                    token = token,
+                    letter = letter,
+                    cx = row.left + key.left + key.width / 2f,
+                    cy = cy,
+                    hw = key.width / 2f,
+                    hh = key.height / 2f,
+                    longable = canLongPress(token),
+                    tag = key
+                )
             }
         }
-        val row = bestRow ?: return null
-        var best: View? = null
-        var bestDx = Float.MAX_VALUE
-        for (j in 0 until row.childCount) {
-            val key = row.getChildAt(j)
-            if (key.tag !is String) continue // Ignore the visual side gutters on centred rows.
-            val cx = row.left + key.left + key.width / 2f
-            val d = abs(x - cx)
-            if (d < bestDx) {
-                bestDx = d
-                best = key
-            }
-        }
-        return best
+        return out
     }
 
-    /** One finger on the keys. Each pointer id has its own instance. */
-    private inner class Touch(val view: View, val token: String, x: Float, y: Float) {
-        val startX = x
-        val startY = y
-        var lastX = x
-        var swiped = false
-        var longFired = false
-        var spaceMoved = false
-        var popupShown = false
-        var committedLetter = false
-        val path = StringBuilder()
-        val longRun = Runnable { onTouchLong(this@Touch) }
-        val repeatRun = object : Runnable {
-            override fun run() {
-                deleteOne()
-                handler.postDelayed(this, 55L)
-            }
+    private val touchSink = object : TouchEngine.Sink {
+        override fun pressed(key: TouchEngine.Key, down: Boolean) {
+            press(key.tag as View, down)
+            if (down) feedback(soundFor(key.token))
         }
+
+        override fun commit(token: String) = onKey(token)
+
+        override fun preview(key: TouchEngine.Key) {
+            if (popupEnabled) showPopup(key.tag as View, displayChar(key.token))
+        }
+
+        override fun dismissPreview() = dismissPopup()
+
+        override fun longPress(key: TouchEngine.Key, letterCommitted: Boolean): Boolean =
+            handleLongPress(key, letterCommitted)
+
+        override fun cursorStep(dir: Int) =
+            sendDownUpKeyEvents(if (dir > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT)
+
+        override fun glide(path: String) = commitGlide(path, replaceFirst = true)
     }
 
     private fun onKeysTouch(e: MotionEvent): Boolean {
@@ -426,97 +433,16 @@ class GlassKeyboardService : InputMethodService() {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val i = e.actionIndex
-                touchDown(e.getPointerId(i), e.getX(i), e.getY(i))
+                touchEngine.down(e.getPointerId(i), e.getX(i), e.getY(i))
             }
             MotionEvent.ACTION_MOVE -> {
-                for (i in 0 until e.pointerCount) touchMove(e.getPointerId(i), e.getX(i), e.getY(i))
+                for (i in 0 until e.pointerCount) touchEngine.move(e.getPointerId(i), e.getX(i), e.getY(i))
             }
-            MotionEvent.ACTION_UP -> touchUp(e.getPointerId(0))
-            MotionEvent.ACTION_POINTER_UP -> touchUp(e.getPointerId(e.actionIndex))
-            MotionEvent.ACTION_CANCEL -> {
-                touches.values.forEach { cancelTouch(it) }
-                touches.clear()
-                dismissPopup()
-            }
+            MotionEvent.ACTION_UP -> touchEngine.up(e.getPointerId(0))
+            MotionEvent.ACTION_POINTER_UP -> touchEngine.up(e.getPointerId(e.actionIndex))
+            MotionEvent.ACTION_CANCEL -> touchEngine.cancelAll()
         }
         return true
-    }
-
-    private fun touchDown(id: Int, x: Float, y: Float) {
-        val v = hitKey(x, y) ?: return
-        val token = v.tag as? String ?: return
-        val t = Touch(v, token, x, y)
-        // A second finger takes over: the letter preview belongs to the first key only.
-        if (touches.isNotEmpty()) dismissPopup()
-        touches[id] = t
-        press(v, true)
-        feedback(soundFor(token))
-        val letter = mode == Mode.LETTERS && token.length == 1 && token[0].isLetter()
-        when {
-            letter -> {
-                // Letters are typed on touch-down, so nothing waits for the finger to lift.
-                t.committedLetter = true
-                t.path.append(token)
-                onKey(token)
-                if (popupEnabled && touches.size == 1) {
-                    showPopup(v, displayChar(token))
-                    t.popupShown = true
-                }
-                handler.postDelayed(t.longRun, longPressMs)
-            }
-            token == "BACK" -> {
-                deleteOne()
-                handler.postDelayed(t.repeatRun, 450L)
-            }
-            token == "SPACE" || token == "GLOBE" || canLongPress(token) ->
-                handler.postDelayed(t.longRun, longPressMs)
-        }
-    }
-
-    private fun touchMove(id: Int, x: Float, y: Float) {
-        val t = touches[id] ?: return
-        val slop = dp(24).toFloat()
-        if (t.committedLetter) {
-            val k = hitKey(x, y)?.tag as? String
-            if (k != null && k.length == 1 && k[0].isLetter() && k != t.path.last().toString()) t.path.append(k)
-        }
-        if (t.token == "SPACE") {
-            val dx = x - t.lastX
-            if (abs(dx) > dp(9).toFloat()) {
-                t.spaceMoved = true
-                handler.removeCallbacks(t.longRun)
-                sendDownUpKeyEvents(if (dx > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT)
-                t.lastX = x
-            }
-        }
-        if (!t.swiped && (abs(x - t.startX) > slop || abs(y - t.startY) > slop)) {
-            t.swiped = true
-            handler.removeCallbacks(t.longRun)
-            dismissPopup()
-        }
-    }
-
-    private fun touchUp(id: Int) {
-        val t = touches.remove(id) ?: return
-        handler.removeCallbacks(t.longRun)
-        handler.removeCallbacks(t.repeatRun)
-        press(t.view, false)
-        // An open variants panel stays until the user picks one.
-        if (t.longFired) return
-        dismissPopup()
-        when {
-            t.committedLetter && t.swiped && t.path.length >= 3 && touches.isEmpty() ->
-                commitGlide(t.path.toString(), replaceFirst = true)
-            t.token == "SPACE" -> if (!t.spaceMoved) onKey("SPACE")
-            t.token == "BACK" || t.committedLetter -> Unit
-            else -> onKey(t.token)
-        }
-    }
-
-    private fun cancelTouch(t: Touch) {
-        handler.removeCallbacks(t.longRun)
-        handler.removeCallbacks(t.repeatRun)
-        press(t.view, false)
     }
 
     private fun canLongPress(token: String): Boolean =
@@ -525,33 +451,31 @@ class GlassKeyboardService : InputMethodService() {
             (mode == Mode.LETTERS && token.length == 1 && token[0].isLetter()) ||
             token in Layouts.LONG_PRESS_ALT
 
-    private fun onTouchLong(t: Touch) {
-        if (t.swiped) return
-        t.longFired = true
-        dismissPopup()
-        if (t.token == "GLOBE") {
-            switchToNextInputMethod(false)
-            return
+    /** Returns true if the long press opened something, so the release does not also type. */
+    private fun handleLongPress(key: TouchEngine.Key, letterCommitted: Boolean): Boolean {
+        when (key.token) {
+            "GLOBE" -> {
+                switchToNextInputMethod(false)
+                return true
+            }
+            "SPACE" -> {
+                lang = (lang + 1) % enabledLangs.size
+                shifted = capsLock || needsAutoCap()
+                feedback(ClickSound.Kind.MODIFIER)
+                render(animated = true)
+                return true
+            }
         }
-        if (t.token == "SPACE") {
-            lang = (lang + 1) % enabledLangs.size
-            shifted = capsLock || needsAutoCap()
-            feedback(ClickSound.Kind.MODIFIER)
-            render(animated = true)
-            return
-        }
-        val variants = (listOfNotNull(Layouts.ALT[t.token]) +
-            (currentLang.accents[t.token] ?: emptyList()) +
-            (Layouts.LONG_PRESS_ALT[t.token] ?: emptyList())).distinct()
-        if (variants.isEmpty()) {
-            t.longFired = false
-            return
-        }
+        val variants = (listOfNotNull(Layouts.ALT[key.token]) +
+            (currentLang.accents[key.token] ?: emptyList()) +
+            (Layouts.LONG_PRESS_ALT[key.token] ?: emptyList())).distinct()
+        if (variants.isEmpty()) return false
         feedback(ClickSound.Kind.LETTER)
         val choices = if (shifted || capsLock) variants.map { it.uppercase() } else variants
         // The base letter was typed on touch-down; a picked variant replaces it.
-        variantReplaces = t.committedLetter
-        showVariantsPopup(t.view, choices)
+        variantReplaces = letterCommitted
+        showVariantsPopup(key.tag as View, choices)
+        return true
     }
 
     /** Springy squash on press, bounce back on release. */
