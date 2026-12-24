@@ -619,6 +619,12 @@ class GlassKeyboardService : InputMethodService() {
     private fun handleSpace(ic: InputConnection?) {
         val now = System.currentTimeMillis()
         val before = ic?.getTextBeforeCursor(2, 0)?.toString() ?: ""
+        // Smart punctuation already inserts a trailing space; a manual space should not duplicate it.
+        if (before.length == 2 && before[1] == ' ' && before[0] in ".!?:;") {
+            lastSpaceTap = 0L
+            afterCommit()
+            return
+        }
         if (Prefs.bool(this, Prefs.DOUBLE_SPACE) && now - lastSpaceTap < 600L &&
             before.length == 2 && before[1] == ' ' && before[0].isLetterOrDigit()
         ) {
