@@ -91,18 +91,19 @@ class TypingEngine(
      * Context-aware correction. One-edit fixes are preferred; two-edit fixes
      * require either a learned phrase transition or a very common dictionary word.
      */
-    fun correct(word: String, previousWord: String = ""): String? {
+    fun correct(word: String, previousWord: String = "", previousPreviousWord: String = ""): String? {
         val typed = word.lowercase()
         if (typed.length < 3 || typed.any { !it.isLetter() }) return null
         if (dictionary.contains(typed)) return null
 
         val previous = previousWord.lowercase()
         val context = nextWords[previous].orEmpty()
+        val phraseContext = phraseNextWords[phraseKey(previousPreviousWord, previous)].orEmpty()
         val matches = dictionary.correctionCandidates(typed, 12)
         if (matches.isEmpty()) return null
 
         val best = matches.maxByOrNull { match ->
-            val contextBoost = (context[match.word] ?: 0) * 1800
+            val contextBoost = (context[match.word] ?: 0) * 1800 + (phraseContext[match.word] ?: 0) * 4200
             val keyboardPenalty = (weightedDistance(typed, match.word) * 1800).toInt()
             match.frequency + contextBoost - match.edits * 9000 - keyboardPenalty
         } ?: return null
@@ -111,7 +112,7 @@ class TypingEngine(
             return best.word.takeIf { weightedDistance(typed, it) <= 1.15 }
         }
 
-        val learnedTogether = (context[best.word] ?: 0) >= 2
+        val learnedTogether = (context[best.word] ?: 0) >= 2 || (phraseContext[best.word] ?: 0) >= 1
         val veryCommon = best.frequency >= 90_000
         return best.word.takeIf {
             typed.length >= 6 &&
