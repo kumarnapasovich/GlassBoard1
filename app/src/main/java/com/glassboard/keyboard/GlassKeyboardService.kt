@@ -703,7 +703,7 @@ class GlassKeyboardService : InputMethodService() {
     /** Deletes the word before the cursor, including adjacent whitespace. */
     private fun deleteWord() {
         if (mode == Mode.SEARCH) {
-            emojiQuery = emojiQuery.dropLastWhile { it.isWhitespace() }.substringBeforeLast(' ', emojiQuery).trimEnd()
+            emojiQuery = emojiQuery.trimEnd().substringBeforeLast(' ', "")
             fillSearch()
             return
         }
