@@ -42,7 +42,7 @@ jobs:
           APK=app/build/outputs/apk/debug/app-debug.apk
           test -s "$APK"
           "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools/35.0.0/aapt" dump badging "$APK" | tee apk-badging.txt
-          grep -q "package: name='com.glassboard.keyboard' versionName='0.13.0' versionCode='21'" apk-badging.txt
+          grep -q "package: name='com.glassboard.keyboard' versionCode='21' versionName='0.13.0'" apk-badging.txt
           unzip -tq "$APK"
 
       - uses: actions/upload-artifact@v4
