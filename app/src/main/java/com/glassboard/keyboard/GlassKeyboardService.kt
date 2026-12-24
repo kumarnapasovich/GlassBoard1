@@ -19,6 +19,7 @@ import android.view.View
 import android.view.animation.OvershootInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.PopupWindow
 import android.widget.ScrollView
@@ -299,27 +300,49 @@ class GlassKeyboardService : InputMethodService() {
         }
     }
 
-    /** A key is a plain view; the whole keyboard surface decides which key was touched. */
+    /**
+     * Layered keycap: the main glyph stays centred while a tiny corner hint shows
+     * the secondary character, matching the familiar Gboard affordance.
+     */
     private fun keyView(k: String): View {
         val action = k == "ENTER" && hasEnterAction()
         val special = k in Layouts.SPECIAL
         val color = if (action) Color.WHITE else look.textColor
         val icon = iconFor(k, color)
-        return TextView(this).apply {
-            tag = k
+        val primary = TextView(this).apply {
             gravity = Gravity.CENTER
             isSingleLine = true
             setTextColor(color)
             textSize = when (k) {
-                "SPACE" -> 13f
-                "123", "ABC", "#+=", "ENTER" -> 16f
-                in Layouts.SPECIAL -> 16f
+                "SPACE" -> 12f
+                "123", "ABC", "#+=", "ENTER" -> 15f
+                in Layouts.SPECIAL -> 15f
                 else -> look.font
             }
             typeface = Typeface.create("sans-serif", Typeface.NORMAL)
             text = if (icon != null) "" else labelFor(k)
-            background = factory.key(action, special)
             if (icon != null) setCompoundDrawablesWithIntrinsicBounds(null, icon, null, null)
+        }
+        val hint = when (mode) {
+            Mode.LETTERS -> Layouts.ALT[k]
+            Mode.SYMBOLS, Mode.MORE_SYMBOLS -> Layouts.LONG_PRESS_ALT[k]?.firstOrNull()
+            else -> null
+        }
+        return FrameLayout(this).apply {
+            tag = k
+            background = factory.key(action, special)
+            addView(primary, FrameLayout.LayoutParams(-1, -1))
+            if (!special && !hint.isNullOrEmpty()) {
+                addView(TextView(this@GlassKeyboardService).apply {
+                    text = hint
+                    textSize = 8f
+                    alpha = 0.62f
+                    setTextColor(color)
+                    gravity = Gravity.TOP or Gravity.END
+                    setPadding(0, dp(1), dp(3), 0)
+                    includeFontPadding = false
+                }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
+            }
         }
     }
 
