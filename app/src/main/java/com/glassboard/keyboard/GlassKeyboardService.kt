@@ -655,6 +655,7 @@ class GlassKeyboardService : InputMethodService() {
         val word = currentWord()
         if (word.length < 2) return
         val previous = previousWord()
+        val previousPrevious = previousPreviousWord()
         val language = languageForWord(word)
         val dict = dictionary(language)
         val engine = typingEngine(language)
@@ -679,7 +680,7 @@ class GlassKeyboardService : InputMethodService() {
                             active.commitText("$out ", 1)
                             lastCorrection = word to out
                             renderUndoView()
-                            learnAsync(fixed, previous, language, previousPreviousWord())
+                            learnAsync(fixed, previous, language, previousPrevious)
                             updateSuggestions()
                         }
                     }
@@ -689,7 +690,7 @@ class GlassKeyboardService : InputMethodService() {
             }
             return
         }
-        learnAsync(lower, previous, language, previousPreviousWord())
+        learnAsync(lower, previous, language, previousPrevious)
     }
 
     /** Swipe typing: the letters the finger passed over become the best matching word. */
@@ -698,12 +699,13 @@ class GlassKeyboardService : InputMethodService() {
         val word = dictionary().glide(path) ?: return
         if (replaceFirst) ic.deleteSurroundingText(1, 0)
         val previous = previousWord()
+        val previousPrevious = previousPreviousWord()
         val out = if (shifted || capsLock) word.replaceFirstChar { it.uppercase() } else word
         val before = ic.getTextBeforeCursor(1, 0)?.toString() ?: ""
         val lead = if (before.isNotEmpty() && !before[0].isWhitespace()) " " else ""
         feedback(ClickSound.Kind.LETTER)
         ic.commitText("$lead$out ", 1)
-        learnAsync(word, previous, languageForWord(word), previousPreviousWord())
+        learnAsync(word, previous, languageForWord(word), previousPrevious)
         lastSpaceTap = 0L
         afterCommit()
     }
@@ -713,12 +715,13 @@ class GlassKeyboardService : InputMethodService() {
         val ic = currentInputConnection ?: return
         val typed = currentWord()
         val previous = previousWord()
+        val previousPrevious = previousPreviousWord()
         clearCorrectionUndo()
         feedback(ClickSound.Kind.LETTER)
         ic.deleteSurroundingText(typed.length, 0)
         val fixed = if (typed.isNotEmpty() && typed[0].isUpperCase()) s.replaceFirstChar { it.uppercase() } else s
         ic.commitText("$fixed ", 1)
-        learnAsync(fixed, previous, languageForWord(fixed), previousPreviousWord())
+        learnAsync(fixed, previous, languageForWord(fixed), previousPrevious)
         lastSpaceTap = 0L
         afterCommit()
     }
@@ -949,7 +952,7 @@ class GlassKeyboardService : InputMethodService() {
         val before = currentInputConnection?.getTextBeforeCursor(180, 0)?.toString() ?: return ""
         val current = currentWord()
         val completed = if (current.isNotEmpty() && before.endsWith(current)) before.dropLast(current.length) else before
-        val words = WORD_END.findAll(completed.trimEnd()).map { it.value.lowercase() }.toList()
+        val words = Regex("[\\p{L}]+").findAll(completed).map { it.value.lowercase() }.toList()
         return words.getOrNull(words.lastIndex - 1).orEmpty()
     }
 
