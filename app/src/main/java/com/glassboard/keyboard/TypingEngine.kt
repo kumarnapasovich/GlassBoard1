@@ -167,6 +167,9 @@ class TypingEngine(
 
     private fun languageRows(): List<String> = when (storeKey.substringAfter('_')) {
         "ru" -> listOf("йцукенгшщзхъ", "фывапролджэ", "ячсмитьбю")
+        "uk" -> listOf("йцукенгшщзх", "фівапролджє", "ячсмитьбюї")
+        "de" -> listOf("qwertzuiopü", "asdfghjklöä", "yxcvbnm")
+        "fr" -> listOf("azertyuiop", "qsdfghjklm", "wxcvbn")
         else -> listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
     }
 
