@@ -1,6 +1,7 @@
 package com.glassboard.keyboard
 
 import android.content.Context
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Word list for one language: a bundled base list (most common words first)
@@ -8,9 +9,9 @@ import android.content.Context
  */
 class Dictionary(context: Context, private val code: String, private val alphabet: String) {
     private val base = HashMap<String, Int>()
-    private val learned = HashMap<String, Int>()
-    private var ordered: List<String> = emptyList()
-    private val priorCache = HashMap<String, Map<Char, Double>>()
+    private val learned = ConcurrentHashMap<String, Int>()
+    @Volatile private var ordered: List<String> = emptyList()
+    private val priorCache = ConcurrentHashMap<String, Map<Char, Double>>()
     private val store = context.getSharedPreferences("learned_words", Context.MODE_PRIVATE)
     private val storeKey = "words_$code"
 
@@ -39,7 +40,10 @@ class Dictionary(context: Context, private val code: String, private val alphabe
     private fun score(w: String): Int = (base[w] ?: 0) + (learned[w] ?: 0) * 300
 
     private fun rebuild() {
-        ordered = (base.keys + learned.keys).toSet().sortedByDescending { score(it) }
+        // Publish an immutable snapshot atomically. Touch scoring can keep reading
+        // the previous snapshot while a newly learned dictionary is being ranked.
+        val rebuilt = (base.keys + learned.keys).toSet().sortedByDescending { score(it) }
+        ordered = rebuilt
         priorCache.clear()
     }
 
