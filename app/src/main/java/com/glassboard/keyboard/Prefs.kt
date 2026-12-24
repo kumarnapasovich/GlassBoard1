@@ -32,6 +32,8 @@ object Prefs {
     const val DOUBLE_SPACE = "double_space"
     const val SUGGEST = "suggest"
     const val AUTOCORRECT = "autocorrect"
+    const val SMART_PUNCTUATION = "smart_punctuation"
+    const val CLIPBOARD_HISTORY = "clipboard_history_enabled"
     const val LANGS = "langs"              // comma-separated enabled language codes
     const val RECENT = "recent_emoji"
 
@@ -66,6 +68,8 @@ object Prefs {
         DOUBLE_SPACE to true,
         SUGGEST to true,
         AUTOCORRECT to true,
+        SMART_PUNCTUATION to true,
+        CLIPBOARD_HISTORY to true,
         LANGS to "en,ru",
         RECENT to "",
         HAPTIC to 10,
