@@ -66,6 +66,23 @@ object Style {
     /** Perceived brightness, 0..255. */
     fun luminance(argb: Int): Double =
         0.2126 * Color.red(argb) + 0.7152 * Color.green(argb) + 0.0722 * Color.blue(argb)
+
+    /** WCAG relative luminance, used to keep labels readable over tinted glass. */
+    private fun linear(channel: Int): Double {
+        val value = channel / 255.0
+        return if (value <= 0.04045) value / 12.92 else Math.pow((value + 0.055) / 1.055, 2.4)
+    }
+
+    fun relativeLuminance(color: Int): Double =
+        0.2126 * linear(Color.red(color)) +
+            0.7152 * linear(Color.green(color)) +
+            0.0722 * linear(Color.blue(color))
+
+    fun contrastRatio(first: Int, second: Int): Double {
+        val a = relativeLuminance(first)
+        val b = relativeLuminance(second)
+        return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+    }
 }
 
 /** All appearance numbers, read once from settings and converted to pixels. */
@@ -112,15 +129,23 @@ class Look(ctx: Context) {
         panelTop = Style.withAlpha(top, alpha)
         panelBottom = Style.withAlpha(bottom, alpha)
 
-        // The keyboard cannot see the app behind it, so the automatic colour assumes the theme background.
+        // Estimate the actual glass surface from the sampled app tint when adaptive mode is on.
+        // Contrast is evaluated against the key face rather than the panel alone.
         val assumedApp = if (dark) Color.BLACK else Color.WHITE
-        val surface = Style.blend(panelTop, assumedApp)
-        val keyRaw = if (dark) Color.argb(0x4D, 255, 255, 255) else Color.argb(0xE6, 255, 255, 255)
-        val keyOver = Style.blend(keyRaw, surface)
+        val backdrop = if (Prefs.bool(ctx, Prefs.ADAPTIVE) && ScreenProbe.tint != 0) {
+            ScreenProbe.tint
+        } else assumedApp
+        val panelSurface = Style.blend(panelTop, backdrop)
+        val keyRaw = if (dark) Color.argb(0x66, 255, 255, 255) else Color.argb(0xD9, 255, 255, 255)
+        val keySurface = Style.blend(keyRaw, panelSurface)
+        val darkInk = Color.rgb(0x18, 0x1A, 0x20)
+        val lightInk = Color.WHITE
         textColor = when (Prefs.int(ctx, Prefs.TEXT_COLOR)) {
-            1 -> Color.WHITE
-            2 -> Color.rgb(0x1C, 0x1C, 0x1E)
-            else -> if (Style.luminance(keyOver) > 150) Color.rgb(0x1C, 0x1C, 0x1E) else Color.WHITE
+            1 -> lightInk
+            2 -> darkInk
+            else -> if (Style.contrastRatio(darkInk, keySurface) >=
+                Style.contrastRatio(lightInk, keySurface)
+            ) darkInk else lightInk
         }
     }
 }
