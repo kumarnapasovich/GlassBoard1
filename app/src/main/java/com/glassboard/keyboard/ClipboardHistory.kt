@@ -19,13 +19,13 @@ class ClipboardHistory(context: Context) {
 
     @Synchronized
     fun record(text: String) {
-        val value = text.trim()
-        if (value.isEmpty() || value.length > 10_000) return
+        val value = text
+        if (value.isBlank() || value.length > 10_000) return
         val old = decode()
-        if (old.firstOrNull()?.text == value) return
+        if (old.any { it.text == value }) return
         val pinned = old.filter { it.pinned }
-        val recent = old.filterNot { it.pinned || it.text == value }
-        persist((listOf(Item(value, false)) + recent).take(maxItems - pinned.size) + pinned)
+        val recent = old.filterNot { it.pinned }
+        persist(pinned + (listOf(Item(value, false)) + recent).take(maxItems - pinned.size))
     }
 
     @Synchronized
