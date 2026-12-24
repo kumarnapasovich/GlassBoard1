@@ -810,7 +810,8 @@ class GlassKeyboardService : InputMethodService() {
         val completed = if (current.isNotEmpty() && before.endsWith(current)) {
             before.dropLast(current.length)
         } else before
-        return WORD_END.find(completed.trimEnd())?.value?.lowercase() ?: ""
+        val normalized = completed.trimEnd().replace(Regex("[^\\p{L}]+$"), "")
+        return WORD_END.find(normalized)?.value?.lowercase() ?: ""
     }
 
     private fun updateSuggestions() {
