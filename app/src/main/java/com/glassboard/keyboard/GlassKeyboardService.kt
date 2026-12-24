@@ -711,6 +711,147 @@ class GlassKeyboardService : InputMethodService() {
         if (prevShifted != shifted || prevAccent) render() else updateSuggestions()
     }
 
+    /** Clipboard listener runs only while the keyboard is visible. Android-marked sensitive clips are ignored. */
+    private fun captureClipboard() {
+        if (!Prefs.bool(this, Prefs.CLIPBOARD_HISTORY)) return
+        handler.post {
+            try {
+                val clip = clipboardManager?.primaryClip ?: return@post
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    clip.description.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false) == true
+                ) return@post
+                if (clip.itemCount <= 0) return@post
+                val value = clip.getItemAt(0).coerceToText(this)?.toString() ?: return@post
+                clipboardHistory.record(value)
+            } catch (_: Exception) { }
+        }
+    }
+
+    private fun clipboardPanel(): View {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(5), dp(3), dp(5), dp(3))
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(TextView(this).apply {
+            text = "Буфер обмена"
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(look.textColor)
+            gravity = Gravity.CENTER_VERTICAL
+        }, LinearLayout.LayoutParams(0, dp(38), 1f))
+        header.addView(smallKey("Очистить") {
+            clipboardHistory.clearUnpinned()
+            render()
+        }, LinearLayout.LayoutParams(dp(82), dp(34)))
+        header.addView(smallKey("Готово") {
+            mode = Mode.LETTERS
+            render(animated = true)
+        }, LinearLayout.LayoutParams(dp(72), dp(34)))
+        panel.addView(header, LinearLayout.LayoutParams(-1, dp(40)))
+
+        val scroll = ScrollView(this)
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val items = clipboardHistory.items()
+        if (items.isEmpty()) {
+            list.addView(TextView(this).apply {
+                text = "Скопированные фрагменты появятся здесь. Удерживай запись, чтобы закрепить её."
+                textSize = 13f
+                setTextColor(look.textColor)
+                gravity = Gravity.CENTER
+                setPadding(dp(12), dp(20), dp(12), dp(20))
+            })
+        } else {
+            items.forEach { item ->
+                val row = TextView(this).apply {
+                    text = (if (item.pinned) "📌  " else "") + item.text.replace("\n", " ")
+                    textSize = 14f
+                    maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setTextColor(look.textColor)
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(12), dp(8), dp(12), dp(8))
+                    background = factory.key(action = false, special = false)
+                    setOnClickListener {
+                        currentInputConnection?.commitText(item.text, 1)
+                        feedback(ClickSound.Kind.LETTER)
+                        mode = Mode.LETTERS
+                        afterCommit()
+                    }
+                    setOnLongClickListener {
+                        clipboardHistory.togglePinned(item.text)
+                        render()
+                        true
+                    }
+                }
+                list.addView(row, LinearLayout.LayoutParams(-1, dp(52)).apply {
+                    bottomMargin = dp(4)
+                })
+            }
+        }
+        scroll.addView(list)
+        panel.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        return panel
+    }
+
+    /** Smart pairs, skip-over closers, typographic dashes and context-aware punctuation spacing. */
+    private fun commitSmartCharacter(ic: InputConnection?, value: String): Boolean {
+        if (!Prefs.bool(this, Prefs.SMART_PUNCTUATION) || ic == null || value.length != 1) return false
+        val inputType = currentInputEditorInfo?.inputType ?: 0
+        val variation = inputType and InputType.TYPE_MASK_VARIATION
+        if ((inputType and InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT ||
+            variation in setOf(
+                InputType.TYPE_TEXT_VARIATION_PASSWORD,
+                InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+                InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
+                InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+                InputType.TYPE_TEXT_VARIATION_URI
+            )
+        ) return false
+
+        val before = ic.getTextBeforeCursor(3, 0)?.toString().orEmpty()
+        val after = ic.getTextAfterCursor(2, 0)?.toString().orEmpty()
+        val ch = value[0]
+        val pairs = mapOf('(' to ')', '[' to ']', '{' to '}', '“' to '”')
+        val quoteOpening = (ch == '"' || ch == '«') &&
+            (before.isEmpty() || before.last().isWhitespace() || "([{—".contains(before.last()))
+        val close = pairs[ch]
+        if (close != null || quoteOpening) {
+            val ending = close ?: if (ch == '«') '»' else '"'
+            ic.commitText("$ch$ending", 1)
+            sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_LEFT)
+            return true
+        }
+        if ((ch == '"' || ch == '»' || ch == ')' || ch == ']' || ch == '}') && after.startsWith(ch.toString())) {
+            sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_RIGHT)
+            return true
+        }
+        if (ch == '-' && before.endsWith("--")) {
+            ic.deleteSurroundingText(2, 0)
+            ic.commitText("—", 1)
+            return true
+        }
+        if (ch == '.' && before.endsWith("..")) {
+            ic.deleteSurroundingText(2, 0)
+            ic.commitText("…", 1)
+            return true
+        }
+        if (ch in setOf('.', ',', '!', '?', ':', ';')) {
+            val decimal = ch in setOf('.', ',') &&
+                before.lastOrNull()?.isDigit() == true && after.firstOrNull()?.isDigit() == true
+            if (!decimal && (after.isEmpty() || !after.first().isWhitespace()) &&
+                after.firstOrNull() !in setOf(')', ']', '}', '"', '»')
+            ) {
+                ic.commitText("$ch ", 1)
+                return true
+            }
+        }
+        return false
+    }
+
     /** Inserts the current clipboard text, if there is any. */
     private fun pasteClipboard() {
         val clipboard = getSystemService(ClipboardManager::class.java) ?: return
