@@ -97,7 +97,7 @@ class GlassKeyboardService : InputMethodService() {
 
     private fun render() {
         dismissPopup()
-        root.background = panelDrawable()
+        root.background = null // transparent panel: only the keys are drawn
         root.removeAllViews()
         accentChoices?.let { root.addView(accentRow(it)) }
 
