@@ -59,7 +59,7 @@ object Prefs {
         TEXT_COLOR to 0,
         POPUP to true,
         LONG_PRESS to 400,
-        NUMBER_ROW to false,
+        NUMBER_ROW to true,
         ADAPTIVE to false,
         LIVE_GLASS to false,
         AUTO_CAP to true,

@@ -4,6 +4,7 @@ import android.content.ClipboardManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.os.Handler
@@ -31,6 +32,7 @@ class GlassKeyboardService : InputMethodService() {
     private lateinit var root: LinearLayout
     private lateinit var suggestBar: LinearLayout
     private lateinit var keysBox: LinearLayout
+    private lateinit var fadeView: View
     private lateinit var look: Look
     private lateinit var factory: KeyFactory
     private val suggestViews = mutableListOf<TextView>()
@@ -150,9 +152,12 @@ class GlassKeyboardService : InputMethodService() {
         }
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(3), dp(4), dp(3), dp(8))
+            setPadding(dp(3), dp(4), dp(3), 0)
             addView(suggestBar, LinearLayout.LayoutParams(-1, dp(36)))
             addView(keysBox, LinearLayout.LayoutParams(-1, -2))
+            // Bottom fade: the panel melts into the dark area below the keys.
+            fadeView = View(this@GlassKeyboardService)
+            addView(fadeView, LinearLayout.LayoutParams(-1, dp(22)))
         }
         return root
     }
@@ -220,6 +225,10 @@ class GlassKeyboardService : InputMethodService() {
     private fun render(animated: Boolean = false) {
         dismissPopup()
         root.background = factory.panel()
+        fadeView.background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(Color.TRANSPARENT, if (look.dark) Color.BLACK else Color.rgb(0xF2, 0xF2, 0xF7))
+        )
         keysBox.removeAllViews()
         if (mode == Mode.EMOJI) {
             keysBox.addView(emojiPanel(), LinearLayout.LayoutParams(-1, dp(look.keyHeight * 4)))
@@ -245,7 +254,7 @@ class GlassKeyboardService : InputMethodService() {
     }
 
     private fun bottomRow(): List<String> =
-        listOf(if (mode == Mode.LETTERS) "123" else "ABC", "GLOBE", "EMOJI", ",", "SPACE", ".", "ENTER")
+        listOf(if (mode == Mode.LETTERS) "123" else "ABC", "EMOJI", "GLOBE", ",", "SPACE", ".", "ENTER")
 
     private fun keyRow(keys: List<String>): View = LinearLayout(this).apply {
         tag = "row"

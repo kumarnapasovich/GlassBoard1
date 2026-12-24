@@ -88,11 +88,11 @@ class LiveGlassDrawable(look: Look, private val snap: Bitmap) : Drawable() {
                     sp = coord - g * (1.0 - h) * thick * refr;
                 }
                 half3 acc = background.eval(sp).rgb;
-                for (int i = 0; i < 8; i++) {
-                    float a = float(i) * 0.785398;
+                for (int i = 0; i < 4; i++) {
+                    float a = float(i) * 1.570796;
                     acc += background.eval(sp + float2(cos(a), sin(a)) * 2.5).rgb;
                 }
-                half3 glass = acc / 9.0 * half(base);
+                half3 glass = acc / 5.0 * half(base);
                 float edge = smoothstep(2.5, 0.0, abs(d));
                 float2 L = normalize(float2(-0.5, 0.85));
                 float hl = max(dot(g, L), 0.0) * (1.0 - t);

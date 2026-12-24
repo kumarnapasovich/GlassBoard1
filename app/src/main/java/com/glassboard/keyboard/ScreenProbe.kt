@@ -97,7 +97,7 @@ class ScreenProbeService : AccessibilityService() {
         val y0 = (top - h).coerceIn(0, bmp.height - 2)
         val y1 = top.coerceIn(y0 + 1, bmp.height)
         val crop = Bitmap.createBitmap(bmp, 0, y0, bmp.width, y1 - y0)
-        return Bitmap.createScaledBitmap(crop, maxOf(1, crop.width / 2), maxOf(1, crop.height / 2), true)
+        return Bitmap.createScaledBitmap(crop, maxOf(1, crop.width / 4), maxOf(1, crop.height / 4), true)
     }
 
     /** Average brightness of the strip just above the keyboard. */

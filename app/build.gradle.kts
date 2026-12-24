@@ -11,8 +11,8 @@ android {
         applicationId = "com.glassboard.keyboard"
         minSdk = 24
         targetSdk = 34
-        versionCode = 18
-        versionName = "0.11.1"
+        versionCode = 19
+        versionName = "0.11.2"
     }
 
     compileOptions {
