@@ -5,6 +5,7 @@ plugins {
 
 android {
     namespace = "com.glassboard.keyboard"
+    // 0.20.0 Smart Typing: phrase prediction, personal dictionary and undo correction.
     compileSdk = 35
 
     defaultConfig {
