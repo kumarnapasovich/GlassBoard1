@@ -4,7 +4,7 @@ import android.content.Context
 import android.util.Base64
 
 /**
- * Small, local-only clipboard history for the keyboard.
+ * Smart Features 0.19.0: local-only clipboard history for the keyboard.
  * Sensitive clips are filtered by the service before they reach this store.
  */
 class ClipboardHistory(context: Context) {
