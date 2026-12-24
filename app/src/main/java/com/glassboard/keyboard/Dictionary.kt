@@ -122,16 +122,41 @@ class Dictionary(context: Context, private val code: String, private val alphabe
     fun correction(word: String): String? =
         correctionCandidates(word, 1).firstOrNull()?.takeIf { it.edits == 1 }?.word
 
-    /** Swipe typing: the most common word that starts and ends where the path does and follows its letters. */
+    /**
+     * Glide decoder. It ranks every plausible path match instead of returning the
+     * first dictionary entry. Extra crossed keys are tolerated but penalized, so
+     * smooth paths with a little finger drift still resolve to the intended word.
+     */
     fun glide(path: String): String? {
         if (path.length < 3) return null
-        val first = path.first()
-        val last = path.last()
-        val pathLetters = path.toSet().size
-        return ordered.asSequence()
-            .filter { it.length >= 2 && it.first() == first && it.last() == last }
-            .filter { isSubsequence(it, path) && it.toSet().size * 10 >= pathLetters * 7 }
-            .firstOrNull()
+        val compact = buildString {
+            path.forEach { ch -> if (isEmpty() || last() != ch) append(ch) }
+        }
+        if (compact.length < 3) return null
+
+        val first = compact.first()
+        val last = compact.last()
+        val uniquePath = compact.toSet().size
+        var best: String? = null
+        var bestScore = Int.MIN_VALUE
+
+        for (word in ordered) {
+            if (word.length < 2 || word.first() != first || word.last() != last) continue
+            if (word.length > compact.length + 1 || !isSubsequence(word, compact)) continue
+            val uniqueWord = word.toSet().size
+            if (uniqueWord * 10 < uniquePath * 6) continue
+
+            // Fewer skipped path keys means a closer geometric trace. Word frequency
+            // remains important, but no longer decides every ambiguous glide alone.
+            val skipped = compact.length - word.length
+            val repeatedBonus = if (word.length >= 4 && word.any { ch -> word.count { it == ch } > 1 }) 180 else 0
+            val candidateScore = score(word) - skipped * 900 + repeatedBonus
+            if (candidateScore > bestScore) {
+                bestScore = candidateScore
+                best = word
+            }
+        }
+        return best
     }
 
     private fun isSubsequence(word: String, path: String): Boolean {
