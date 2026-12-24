@@ -125,7 +125,7 @@ class Look(ctx: Context) {
 class KeyFactory(val look: Look) {
 
     fun panel(): Drawable {
-        val r = look.dpF(24)
+        val r = look.dpF(28)
         val radii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
         val glass = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,

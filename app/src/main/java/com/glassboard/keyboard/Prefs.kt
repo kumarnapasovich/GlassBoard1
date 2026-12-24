@@ -49,7 +49,7 @@ object Prefs {
         OPACITY to 60,
         BLUR to 70,
         KEY_HEIGHT to 46,
-        KEY_RADIUS to 8,
+        KEY_RADIUS to 10,
         KEY_GAP to 3,
         KEY_STYLE to 3,
         KEY_STROKE to 0,

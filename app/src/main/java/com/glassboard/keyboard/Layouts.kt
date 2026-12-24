@@ -106,5 +106,19 @@ object Layouts {
         listOf("123", ".", ",", "?", "!", "'", "BACK")
     )
 
+    /** Digit or symbol shown first when a letter is held down, as in Gboard. */
+    val ALT: Map<String, String> = mapOf(
+        "q" to "1", "w" to "2", "e" to "3", "r" to "4", "t" to "5",
+        "y" to "6", "u" to "7", "i" to "8", "o" to "9", "p" to "0",
+        "a" to "@", "s" to "#", "d" to "$", "f" to "_", "g" to "&",
+        "h" to "-", "j" to "+", "k" to "(", "l" to ")", "z" to "*",
+        "x" to "\"", "c" to "'", "v" to ":", "b" to ";", "n" to "!", "m" to "?",
+        "й" to "1", "ц" to "2", "у" to "3", "к" to "4", "е" to "5", "н" to "6",
+        "г" to "7", "ш" to "8", "щ" to "9", "з" to "0", "х" to "-", "ф" to "@",
+        "ы" to "#", "в" to "$", "а" to "&", "п" to "(", "р" to ")", "о" to "/",
+        "л" to "+", "д" to "=", "ж" to "*", "э" to "\"", "я" to "%", "ч" to "?",
+        "с" to "!", "м" to ",", "и" to ":", "т" to ";", "ь" to "~", "б" to "'", "ю" to "!"
+    )
+
     val SPECIAL = setOf("SHIFT", "BACK", "GLOBE", "SPACE", "ENTER", "123", "ABC", "#+=", "EMOJI")
 }

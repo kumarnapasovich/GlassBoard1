@@ -461,7 +461,7 @@ class GlassKeyboardService : InputMethodService() {
     private fun canLongPress(token: String): Boolean =
         token == "GLOBE" ||
             (token == "SPACE" && enabledLangs.size > 1) ||
-            (mode == Mode.LETTERS && currentLang.accents.containsKey(token))
+            (mode == Mode.LETTERS && token.length == 1 && token[0].isLetter())
 
     private fun onLongPress() {
         val token = downToken ?: return
@@ -479,7 +479,8 @@ class GlassKeyboardService : InputMethodService() {
             render(animated = true)
             return
         }
-        val base = currentLang.accents[token] ?: return
+        val base = listOfNotNull(Layouts.ALT[token]) + (currentLang.accents[token] ?: emptyList())
+        if (base.isEmpty()) return
         feedback(ClickSound.Kind.LETTER)
         accentChoices = if (shifted || capsLock) base.map { it.uppercase() } else base
         render()
