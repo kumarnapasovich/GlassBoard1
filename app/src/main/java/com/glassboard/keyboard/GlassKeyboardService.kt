@@ -1079,8 +1079,12 @@ class GlassKeyboardService : InputMethodService() {
             elevation = dp(12).toFloat()
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         }
-        pw.showAtLocation(anchor, Gravity.NO_GRAVITY, loc[0] + anchor.width / 2 - width / 2,
-            (loc[1] - height - dp(5)).coerceAtLeast(dp(4)))
+        pw.showAtLocation(
+            anchor,
+            Gravity.NO_GRAVITY,
+            parentLoc[0] + xInParent.toInt(),
+            parentLoc[1] + yInParent.toInt()
+        )
         popup = pw
     }
 
