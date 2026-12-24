@@ -4,24 +4,38 @@ import android.content.Context
 
 /** User settings. One private file, read by both the keyboard and the app. */
 object Prefs {
+    // Appearance
     const val THEME = "theme"              // 0 system, 1 light, 2 dark
     const val BACKGROUND = "background"    // index into Style.BACKGROUNDS
-    const val ACCENT = "accent"            // index into Style.ACCENTS
+    const val ACCENT = "accent"            // index into Style.ACCENTS (last = custom)
+    const val ACCENT_HUE = "accent_hue"    // 0..359, used by the custom accent
     const val OPACITY = "opacity"          // 0..100 glass panel opacity
     const val BLUR = "blur"                // 0..100 background blur (Android 12+)
-    const val KEY_HEIGHT = "key_height"    // 0 small, 1 medium, 2 large
+
+    // Keys
+    const val KEY_HEIGHT = "key_height"    // dp, 36..60
+    const val KEY_RADIUS = "key_radius"    // dp, 0..30
+    const val KEY_GAP = "key_gap"          // dp, 0..8
     const val KEY_STYLE = "key_style"      // 0 glass, 1 solid, 2 outline
-    const val KEY_SHAPE = "key_shape"      // 0 rounded, 1 capsule, 2 square
-    const val KEY_FONT = "key_font"        // sp for letters
+    const val KEY_STROKE = "key_stroke"    // dp, 0..3
+    const val KEY_HIGHLIGHT = "key_highlight" // 0..100 glass sheen strength
+    const val KEY_FONT = "key_font"        // sp, 14..30
+    const val TEXT_COLOR = "text_color"    // 0 auto, 1 light, 2 dark
     const val POPUP = "popup"              // letter preview bubble
-    const val AUTO_CAP = "auto_cap"        // capitalise after sentence end
+    const val LONG_PRESS = "long_press"    // ms, 200..700
+
+    // Typing
+    const val AUTO_CAP = "auto_cap"
     const val DOUBLE_SPACE = "double_space"
-    const val SUGGEST = "suggest"          // word suggestion bar
-    const val AUTOCORRECT = "autocorrect"  // fix a typo when the space is typed
+    const val SUGGEST = "suggest"
+    const val AUTOCORRECT = "autocorrect"
     const val LANGS = "langs"              // comma-separated enabled language codes
-    const val RECENT = "recent_emoji"      // space-separated recent emoji
-    const val HAPTIC = "haptic"            // 0..30 ms, 0 = off
-    const val SOUND = "sound"              // key click sound
+    const val RECENT = "recent_emoji"
+
+    // Feedback
+    const val HAPTIC = "haptic"            // ms, 0..30, 0 = off
+    const val SOUND = "sound"              // key click on/off
+    const val SOUND_VOLUME = "sound_volume" // 0..100
 
     private const val FILE = "glassboard_settings"
 
@@ -29,21 +43,28 @@ object Prefs {
         THEME to 0,
         BACKGROUND to 1,
         ACCENT to 0,
+        ACCENT_HUE to 210,
         OPACITY to 40,
         BLUR to 70,
-        KEY_HEIGHT to 1,
+        KEY_HEIGHT to 44,
+        KEY_RADIUS to 12,
+        KEY_GAP to 3,
         KEY_STYLE to 0,
-        KEY_SHAPE to 0,
+        KEY_STROKE to 1,
+        KEY_HIGHLIGHT to 60,
         KEY_FONT to 22,
+        TEXT_COLOR to 0,
         POPUP to true,
+        LONG_PRESS to 400,
         AUTO_CAP to true,
         DOUBLE_SPACE to true,
         SUGGEST to true,
         AUTOCORRECT to true,
-        LANGS to "en,ru,pl",
+        LANGS to "en,ru",
         RECENT to "",
         HAPTIC to 10,
-        SOUND to true
+        SOUND to true,
+        SOUND_VOLUME to 70
     )
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)

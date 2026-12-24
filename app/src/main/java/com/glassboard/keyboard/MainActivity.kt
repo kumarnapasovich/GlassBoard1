@@ -7,6 +7,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
@@ -24,6 +25,7 @@ class MainActivity : Activity() {
 
     private lateinit var status: TextView
     private lateinit var content: LinearLayout
+    private lateinit var previewBox: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -59,6 +61,17 @@ class MainActivity : Activity() {
             }
         )
 
+        card(dark, "Предпросмотр") { box ->
+            previewBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            box.addView(previewBox)
+            buildPreview()
+            box.addView(
+                label("Так будет выглядеть клавиатура. Изменения видны сразу.", 13f, muted(dark)).apply {
+                    setPadding(0, dp(10), 0, 0)
+                }
+            )
+        }
+
         card(dark, "Установка") { box ->
             status = label("", 14f, primary(dark)).apply { gravity = Gravity.CENTER }
             box.addView(status)
@@ -74,64 +87,67 @@ class MainActivity : Activity() {
         }
 
         card(dark, "Языки") { box ->
-            box.addView(label("Языки для переключения кнопкой 🌐", 13f, muted(dark)))
+            box.addView(label("Языки для кнопки 🌐 (можно несколько)", 13f, muted(dark)))
             box.addView(spacer())
             box.addView(multiChipRow(dark))
         }
 
-        card(dark, "Тема") { box ->
+        card(dark, "Тема и фон") { box ->
+            box.addView(sub("Тема", dark))
             box.addView(
                 chipRow(listOf("Системная", "Светлая", "Тёмная"), Prefs.int(this, Prefs.THEME), dark) { i ->
                     Prefs.setInt(this, Prefs.THEME, i)
                     recreate()
                 }
             )
-        }
-
-        card(dark, "Фон стекла") { box ->
+            box.addView(spacer())
+            box.addView(sub("Фон стекла", dark))
             box.addView(
                 chipRow(Style.BACKGROUNDS.map { it.name }, Prefs.int(this, Prefs.BACKGROUND), dark) { i ->
                     Prefs.setInt(this, Prefs.BACKGROUND, i)
+                    refreshPreview()
                 }
             )
-            box.addView(seekRow("Прозрачность", Prefs.OPACITY, 100, "%", dark))
-            box.addView(seekRow("Размытие фона (Android 12+)", Prefs.BLUR, 100, "%", dark))
+            box.addView(seekRow("Прозрачность панели", Prefs.OPACITY, 0, 100, "%", dark))
+            box.addView(seekRow("Размытие фона (Android 12+)", Prefs.BLUR, 0, 100, "%", dark))
         }
 
         card(dark, "Акцент") { box ->
             box.addView(
-                chipRow(Style.ACCENTS.map { it.first }, Prefs.int(this, Prefs.ACCENT), dark) { i ->
+                chipRow(Style.ACCENT_NAMES, Prefs.int(this, Prefs.ACCENT), dark) { i ->
                     Prefs.setInt(this, Prefs.ACCENT, i)
                     recreate()
                 }
             )
+            box.addView(seekRow("Оттенок своего цвета", Prefs.ACCENT_HUE, 0, 359, "°", dark))
         }
 
-        card(dark, "Кнопки") { box ->
-            box.addView(label("Размер", 15f, primary(dark)))
-            box.addView(spacer())
-            box.addView(
-                chipRow(listOf("Малые", "Средние", "Большие"), Prefs.int(this, Prefs.KEY_HEIGHT), dark) { i ->
-                    Prefs.setInt(this, Prefs.KEY_HEIGHT, i)
-                }
-            )
-            box.addView(spacer())
-            box.addView(label("Стиль", 15f, primary(dark)))
-            box.addView(spacer())
+        card(dark, "Клавиши") { box ->
+            box.addView(seekRow("Высота", Prefs.KEY_HEIGHT, 36, 60, " dp", dark))
+            box.addView(seekRow("Скругление", Prefs.KEY_RADIUS, 0, 30, " dp", dark))
+            box.addView(seekRow("Промежуток между клавишами", Prefs.KEY_GAP, 0, 8, " dp", dark))
+            box.addView(sub("Стиль", dark))
             box.addView(
                 chipRow(listOf("Стекло", "Матовые", "Контур"), Prefs.int(this, Prefs.KEY_STYLE), dark) { i ->
                     Prefs.setInt(this, Prefs.KEY_STYLE, i)
+                    refreshPreview()
                 }
             )
-            box.addView(spacer())
-            box.addView(label("Форма", 15f, primary(dark)))
-            box.addView(spacer())
+            box.addView(seekRow("Обводка", Prefs.KEY_STROKE, 0, 3, " dp", dark))
+            box.addView(seekRow("Блик на стекле", Prefs.KEY_HIGHLIGHT, 0, 100, "%", dark))
+            box.addView(seekRow("Размер шрифта", Prefs.KEY_FONT, 14, 30, " sp", dark))
+            box.addView(sub("Цвет букв", dark))
             box.addView(
-                chipRow(listOf("Скругл.", "Капсула", "Квадрат"), Prefs.int(this, Prefs.KEY_SHAPE), dark) { i ->
-                    Prefs.setInt(this, Prefs.KEY_SHAPE, i)
+                chipRow(listOf("Авто", "Светлые", "Тёмные"), Prefs.int(this, Prefs.TEXT_COLOR), dark) { i ->
+                    Prefs.setInt(this, Prefs.TEXT_COLOR, i)
+                    refreshPreview()
                 }
             )
-            box.addView(seekRow("Размер шрифта", Prefs.KEY_FONT, 30, " sp", dark, minValue = 14))
+            box.addView(
+                label("«Авто» подбирает цвет по контрасту с клавишей и фоном темы.", 12f, muted(dark)).apply {
+                    setPadding(0, dp(4), 0, 0)
+                }
+            )
         }
 
         card(dark, "Текст") { box ->
@@ -140,11 +156,16 @@ class MainActivity : Activity() {
             box.addView(switchRow("Предпросмотр буквы", Prefs.POPUP, dark))
             box.addView(switchRow("Заглавная после точки", Prefs.AUTO_CAP, dark))
             box.addView(switchRow("Двойной пробел ставит точку", Prefs.DOUBLE_SPACE, dark))
+            box.addView(seekRow("Долгое нажатие", Prefs.LONG_PRESS, 200, 700, " мс", dark))
         }
 
-        card(dark, "Отклик") { box ->
+        card(dark, "Звук и отклик") { box ->
             box.addView(switchRow("Звук нажатия", Prefs.SOUND, dark))
-            box.addView(seekRow("Вибрация (0 — выкл.)", Prefs.HAPTIC, 30, " мс", dark))
+            box.addView(
+                label("Буквы, Shift/123, Enter, пробел и Backspace звучат по-разному.", 12f, muted(dark))
+            )
+            box.addView(seekRow("Громкость", Prefs.SOUND_VOLUME, 0, 100, "%", dark))
+            box.addView(seekRow("Вибрация (0 — выкл.)", Prefs.HAPTIC, 0, 30, " мс", dark))
         }
 
         card(dark, "Проверка") { box ->
@@ -163,9 +184,8 @@ class MainActivity : Activity() {
 
         content.addView(
             label(
-                "Изменения фона и клавиш применяются при следующем открытии клавиатуры. " +
-                    "Словари базовые; клавиатура учит слова, которые вы печатаете. " +
-                    "GlassBoard не использует интернет.",
+                "Внешний вид применяется при следующем открытии клавиатуры. " +
+                    "Словарь учится на ваших словах. GlassBoard не использует интернет.",
                 13f,
                 muted(dark)
             ).apply {
@@ -175,9 +195,91 @@ class MainActivity : Activity() {
         )
     }
 
+    // ---------- live preview ----------
+
+    private fun refreshPreview() {
+        if (::previewBox.isInitialized) buildPreview()
+    }
+
+    /** Draws a small keyboard with the current settings, using the same drawables as the real one. */
+    private fun buildPreview() {
+        previewBox.removeAllViews()
+        val look = Look(this)
+        val f = KeyFactory(look)
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(3), dp(4), dp(3), dp(8))
+            background = f.panel()
+        }
+        val suggest = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf("Привет", "Приветик", "Приветствую").forEachIndexed { i, s ->
+            suggest.addView(
+                TextView(this).apply {
+                    text = s
+                    textSize = 15f
+                    gravity = Gravity.CENTER
+                    setTextColor(look.textColor)
+                    typeface = if (i == 1) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                },
+                LinearLayout.LayoutParams(0, -1, 1f)
+            )
+        }
+        panel.addView(suggest, LinearLayout.LayoutParams(-1, dp(36)))
+        listOf(
+            listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p"),
+            listOf("a", "s", "d", "f", "g", "h", "j", "k", "l"),
+            listOf("SHIFT", "z", "x", "c", "v", "b", "n", "m", "BACK"),
+            listOf("123", "GLOBE", "EMOJI", ",", "SPACE", ".", "ENTER")
+        ).forEach { keys ->
+            panel.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                keys.forEach { k -> addView(previewKey(k, look, f), LinearLayout.LayoutParams(0, dp(look.keyHeight), weightOf(k))) }
+            })
+        }
+        previewBox.addView(panel, LinearLayout.LayoutParams(-1, -2))
+    }
+
+    private fun previewKey(k: String, look: Look, f: KeyFactory): View {
+        val action = k == "ENTER"
+        val color = if (action) Color.WHITE else look.textColor
+        val icon = when (k) {
+            "SHIFT" -> f.icon(KeyIcon.Kind.SHIFT, color, 1)
+            "BACK" -> f.icon(KeyIcon.Kind.BACK, color)
+            "GLOBE" -> f.icon(KeyIcon.Kind.GLOBE, color)
+            "EMOJI" -> f.icon(KeyIcon.Kind.EMOJI, color)
+            "ENTER" -> f.icon(KeyIcon.Kind.GO, color)
+            else -> null
+        }
+        return TextView(this).apply {
+            gravity = Gravity.CENTER
+            isSingleLine = true
+            setTextColor(color)
+            textSize = when (k) {
+                "SPACE" -> 13f
+                "123", "ENTER" -> 16f
+                "SHIFT", "BACK", "GLOBE", "EMOJI" -> 16f
+                else -> look.font
+            }
+            text = when {
+                icon != null -> ""
+                k == "SPACE" -> "Русский"
+                else -> k
+            }
+            background = f.key(action, special = k.length > 1 || k == "," || k == ".")
+            if (icon != null) setCompoundDrawablesWithIntrinsicBounds(icon, null, null, null)
+        }
+    }
+
+    private fun weightOf(k: String): Float = when (k) {
+        "SPACE" -> 3.4f
+        "SHIFT", "BACK", "123", "ENTER" -> 1.5f
+        "GLOBE", "EMOJI" -> 1.1f
+        else -> 1f
+    }
+
     // ---------- building blocks ----------
 
-    /** A glass card. The body lambda receives the card's inner layout. */
     private fun card(dark: Boolean, title: String, body: (LinearLayout) -> Unit) {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -198,10 +300,13 @@ class MainActivity : Activity() {
         content.addView(box, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
     }
 
-    /** Single choice: one chip is selected. */
+    private fun sub(text: String, dark: Boolean): TextView =
+        label(text, 15f, primary(dark)).apply { setPadding(0, dp(8), 0, dp(6)) }
+
+    /** Single choice. */
     private fun chipRow(labels: List<String>, selected: Int, dark: Boolean, onSelect: (Int) -> Unit): View {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val chips = labels.map { text -> makeChip(text, dark) }
+        val chips = labels.map { text -> makeChip(text) }
         fun paint(sel: Int) {
             chips.forEachIndexed { i, chip -> paintChip(chip, i == sel, dark) }
         }
@@ -219,12 +324,12 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Several languages can be on at once. The last enabled language cannot be turned off. */
+    /** Several languages can be on at once. At least one stays on. */
     private fun multiChipRow(dark: Boolean): View {
         val selected = Prefs.str(this, Prefs.LANGS).split(",").filter { it.isNotEmpty() }.toMutableSet()
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val codes = Layouts.ALL.keys.toList()
-        val chips = codes.map { code -> makeChip(Layouts.ALL.getValue(code).title, dark) }
+        val chips = codes.map { code -> makeChip(Layouts.ALL.getValue(code).title) }
         chips.forEachIndexed { i, chip ->
             val code = codes[i]
             paintChip(chip, code in selected, dark)
@@ -234,8 +339,8 @@ class MainActivity : Activity() {
                 } else {
                     selected.add(code)
                 }
-                Prefs.setStr(this, Prefs.LANGS, Layouts.ALL.keys.filter { it in selected }.joinToString(","))
-                chips.forEachIndexed { j, c -> paintChip(c, codes[j] in selected, dark) }
+                Prefs.setStr(this, Prefs.LANGS, codes.filter { it in selected }.joinToString(","))
+                chips.forEachIndexed { j, other -> paintChip(other, codes[j] in selected, dark) }
             }
             row.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { setMargins(0, 0, dp(8), 0) })
         }
@@ -245,7 +350,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun makeChip(text: String, dark: Boolean): TextView = TextView(this).apply {
+    private fun makeChip(text: String): TextView = TextView(this).apply {
         this.text = text
         textSize = 14f
         gravity = Gravity.CENTER
@@ -258,24 +363,21 @@ class MainActivity : Activity() {
         else roundRect(if (dark) c(0x26FFFFFF) else c(0x66FFFFFF), 20)
     }
 
-    private fun seekRow(
-        title: String,
-        key: String,
-        maxValue: Int,
-        unit: String,
-        dark: Boolean,
-        minValue: Int = 0
-    ): View {
+    /** Slider with a live value label. Every change updates the preview. */
+    private fun seekRow(title: String, key: String, min: Int, max: Int, unit: String, dark: Boolean): View {
         val value = label("", 14f, muted(dark))
         val bar = SeekBar(this).apply {
-            max = maxValue - minValue
-            progress = Prefs.int(this@MainActivity, key) - minValue
+            this.max = max - min
+            progress = Prefs.int(this@MainActivity, key) - min
         }
-        value.text = "${bar.progress + minValue}$unit"
+        value.text = "${bar.progress + min}$unit"
         bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
-                value.text = "${p + minValue}$unit"
-                if (fromUser) Prefs.setInt(this@MainActivity, key, p + minValue)
+                value.text = "${p + min}$unit"
+                if (fromUser) {
+                    Prefs.setInt(this@MainActivity, key, p + min)
+                    refreshPreview()
+                }
             }
             override fun onStartTrackingTouch(s: SeekBar?) {}
             override fun onStopTrackingTouch(s: SeekBar?) {}
@@ -296,7 +398,10 @@ class MainActivity : Activity() {
     private fun switchRow(title: String, key: String, dark: Boolean): View {
         val sw = Switch(this).apply {
             isChecked = Prefs.bool(this@MainActivity, key)
-            setOnCheckedChangeListener { _, on -> Prefs.setBool(this@MainActivity, key, on) }
+            setOnCheckedChangeListener { _, on ->
+                Prefs.setBool(this@MainActivity, key, on)
+                refreshPreview()
+            }
         }
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
