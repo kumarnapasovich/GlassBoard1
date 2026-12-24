@@ -41,6 +41,7 @@ class GlassKeyboardService : InputMethodService() {
 
     private val handler = Handler(Looper.getMainLooper())
     private val dictionaries = HashMap<String, Dictionary>()
+    private val typingEngines = HashMap<String, TypingEngine>()
     private var click: ClickSound? = null
 
     private var enabledLangs: List<Layouts.Lang> = listOf(Layouts.ALL.getValue("en"))
@@ -76,6 +77,11 @@ class GlassKeyboardService : InputMethodService() {
     private fun dictionary(): Dictionary {
         val l = currentLang
         return dictionaries.getOrPut(l.code) { Dictionary(this, l.code, l.alphabet) }
+    }
+
+    private fun typingEngine(): TypingEngine {
+        val l = currentLang
+        return typingEngines.getOrPut(l.code) { TypingEngine(this, dictionary(), l.code) }
     }
 
     private val repeatDelete = object : Runnable {
@@ -713,19 +719,21 @@ class GlassKeyboardService : InputMethodService() {
     private fun finishWord(ic: InputConnection?) {
         val word = currentWord()
         if (word.length < 2) return
+        val previous = previousWord()
         val dict = dictionary()
+        val engine = typingEngine()
         val lower = word.lowercase()
         if (Prefs.bool(this, Prefs.AUTOCORRECT) && word.length >= 3 && !dict.contains(lower)) {
-            val fixed = dict.correction(lower)
+            val fixed = engine.correct(lower)
             if (fixed != null) {
                 val out = if (word[0].isUpperCase()) fixed.replaceFirstChar { it.uppercase() } else fixed
                 ic?.deleteSurroundingText(word.length, 0)
                 ic?.commitText(out, 1)
-                dict.learn(fixed)
+                engine.learn(fixed, previous)
                 return
             }
         }
-        dict.learn(lower)
+        engine.learn(lower, previous)
     }
 
     /** Swipe typing: the letters the finger passed over become the best matching word. */
@@ -734,12 +742,13 @@ class GlassKeyboardService : InputMethodService() {
         val path = glidePath.toString()
         glidePath.setLength(0)
         val word = dictionary().glide(path) ?: return
+        val previous = previousWord()
         val out = if (shifted || capsLock) word.replaceFirstChar { it.uppercase() } else word
         val before = ic.getTextBeforeCursor(1, 0)?.toString() ?: ""
         val lead = if (before.isNotEmpty() && !before[0].isWhitespace()) " " else ""
         feedback(ClickSound.Kind.LETTER)
         ic.commitText("$lead$out ", 1)
-        dictionary().learn(word)
+        typingEngine().learn(word, previous)
         lastSpaceTap = 0L
         afterCommit()
     }
@@ -748,11 +757,12 @@ class GlassKeyboardService : InputMethodService() {
         val s = suggestions.getOrNull(i) ?: return
         val ic = currentInputConnection ?: return
         val typed = currentWord()
+        val previous = previousWord()
         feedback(ClickSound.Kind.LETTER)
         ic.deleteSurroundingText(typed.length, 0)
         val fixed = if (typed.isNotEmpty() && typed[0].isUpperCase()) s.replaceFirstChar { it.uppercase() } else s
         ic.commitText("$fixed ", 1)
-        dictionary().learn(fixed)
+        typingEngine().learn(fixed, previous)
         lastSpaceTap = 0L
         afterCommit()
     }
@@ -793,21 +803,25 @@ class GlassKeyboardService : InputMethodService() {
         return WORD_END.find(before)?.value ?: ""
     }
 
+    /** The completed word immediately before the word currently being edited. */
+    private fun previousWord(): String {
+        val before = currentInputConnection?.getTextBeforeCursor(100, 0)?.toString() ?: return ""
+        val current = currentWord()
+        val completed = if (current.isNotEmpty() && before.endsWith(current)) {
+            before.dropLast(current.length)
+        } else before
+        return WORD_END.find(completed)?.value?.lowercase() ?: ""
+    }
+
     private fun updateSuggestions() {
         val enabled = Prefs.bool(this, Prefs.SUGGEST) && mode == Mode.LETTERS
         suggestions = if (!enabled) {
             emptyList()
         } else {
             val typed = currentWord()
-            val dict = dictionary()
-            if (typed.isEmpty()) {
-                dict.top(3)
-            } else {
-                val lower = typed.lowercase()
-                val comps = dict.completions(lower, 2)
-                val list = mutableListOf(typed)
-                if (comps.isNotEmpty()) list.addAll(comps) else dict.correction(lower)?.let { list.add(it) }
-                list
+            val ranked = typingEngine().suggest(typed, previousWord(), 3)
+            if (typed.isEmpty()) ranked else {
+                (listOf(typed) + ranked.filterNot { it.equals(typed, ignoreCase = true) }).take(3)
             }
         }
         suggestViews.forEachIndexed { i, tv ->
