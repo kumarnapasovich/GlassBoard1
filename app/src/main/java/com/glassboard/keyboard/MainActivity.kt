@@ -164,6 +164,11 @@ class MainActivity : Activity() {
         card(dark, "Текст") { box ->
             box.addView(switchRow("Подсказки слов", Prefs.SUGGEST, dark))
             box.addView(switchRow("Автоисправление опечаток", Prefs.AUTOCORRECT, dark))
+            box.addView(switchRow("Умная пунктуация и парные скобки", Prefs.SMART_PUNCTUATION, dark))
+            box.addView(switchRow("История буфера обмена (до 20 записей)", Prefs.CLIPBOARD_HISTORY, dark))
+            box.addView(label("История хранится только на устройстве. Android помечает чувствительный текст, и GlassBoard его пропускает.", 12f, muted(dark)).apply {
+                setPadding(0, dp(2), 0, dp(6))
+            })
             box.addView(switchRow("Предпросмотр буквы", Prefs.POPUP, dark))
             box.addView(switchRow("Заглавная после точки", Prefs.AUTO_CAP, dark))
             box.addView(switchRow("Двойной пробел ставит точку", Prefs.DOUBLE_SPACE, dark))
