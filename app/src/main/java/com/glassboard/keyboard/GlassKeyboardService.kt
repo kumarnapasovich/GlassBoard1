@@ -60,6 +60,13 @@ class GlassKeyboardService : InputMethodService() {
     private var popupEnabled = true
     private var accentChoices: List<String>? = null
     private var popup: PopupWindow? = null
+    private var variantPopupChoices: List<String> = emptyList()
+    private var variantPopupViews: List<TextView> = emptyList()
+    private var variantSelected = -1
+    private var variantLeft = 0f
+    private var variantTop = 0f
+    private var variantWidth = 0f
+    private var variantHeight = 0f
 
     // All touch handling lives in TouchEngine; this service only supplies key geometry and acts on decisions.
     // Set when a variant is picked after a long press on a letter that was already typed.
@@ -368,10 +375,10 @@ class GlassKeyboardService : InputMethodService() {
         if ((shifted || capsLock) && mode == Mode.LETTERS && k.length == 1) k.uppercase() else k
 
     private fun weightOf(k: String): Float = when (k) {
-        "SPACE" -> 4.2f
-        "SHIFT", "BACK", "123", "ABC", "#+=", "ENTER" -> 1.45f
-        "GLOBE", "EMOJI" -> 0.95f
-        "," , "." -> 0.8f
+        "SPACE" -> 4.0f
+        "SHIFT", "BACK", "123", "ABC", "#+=", "ENTER" -> 1.35f
+        "GLOBE", "EMOJI" -> 1.05f
+        "," , "." -> 0.85f
         else -> 1f
     }
 
@@ -439,6 +446,10 @@ class GlassKeyboardService : InputMethodService() {
             sendDownUpKeyEvents(if (dir > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT)
 
         override fun glide(path: String) = commitGlide(path, replaceFirst = true)
+
+        override fun variantMove(x: Float, y: Float) = selectVariantAt(x, y)
+
+        override fun variantRelease() = commitSelectedVariant()
     }
 
     private fun onKeysTouch(e: MotionEvent): Boolean {
@@ -992,9 +1003,15 @@ class GlassKeyboardService : InputMethodService() {
         popup = pw
     }
 
-    /** Touchable Gboard-style strip: tap an alternative to insert it without changing layouts. */
+    /**
+     * Gboard-style long-press picker. The first variant is highlighted immediately;
+     * sliding the still-held finger across the strip moves the animated selection.
+     * Releasing commits the highlighted variant, so no second tap is required.
+     */
     private fun showVariantsPopup(anchor: View, variants: List<String>) {
+        dismissPopup()
         if (anchor.windowToken == null || variants.isEmpty()) return
+        val shown = variants.take(8)
         val itemWidth = dp(46)
         val height = dp(54)
         val row = LinearLayout(this).apply {
@@ -1007,45 +1024,102 @@ class GlassKeyboardService : InputMethodService() {
                 setStroke(dp(1), Style.withAlpha(look.edgeColor, 0xA0))
             }
         }
-        variants.take(8).forEach { variant ->
-            row.addView(TextView(this).apply {
+        val views = shown.mapIndexed { index, variant ->
+            TextView(this).apply {
                 text = variant
                 textSize = 21f
                 gravity = Gravity.CENTER
-                setTextColor(look.textColor)
-                background = factory.key(action = false, special = false)
-                setOnClickListener {
-                    feedback(ClickSound.Kind.LETTER)
-                    if (variantReplaces) {
-                        currentInputConnection?.deleteSurroundingText(1, 0)
-                        variantReplaces = false
-                    }
-                    currentInputConnection?.commitText(variant, 1)
-                    dismissPopup()
-                    afterCommit()
-                }
-            }, LinearLayout.LayoutParams(itemWidth, -1).apply {
-                marginStart = dp(2)
-                marginEnd = dp(2)
-            })
+                includeFontPadding = false
+                background = factory.key(action = index == 0, special = true)
+                setTextColor(if (index == 0) Color.WHITE else look.textColor)
+                scaleX = if (index == 0) 1.08f else 1f
+                scaleY = if (index == 0) 1.08f else 1f
+                translationY = if (index == 0) -dp(2).toFloat() else 0f
+                row.addView(this, LinearLayout.LayoutParams(itemWidth, -1).apply {
+                    marginStart = dp(2)
+                    marginEnd = dp(2)
+                })
+            }
         }
-        val width = itemWidth * variants.take(8).size + dp(12)
-        val pw = PopupWindow(row, width, height, true).apply {
-            isOutsideTouchable = true
+        val width = itemWidth * shown.size + dp(12)
+        val loc = IntArray(2)
+        val parentLoc = IntArray(2)
+        anchor.getLocationInWindow(loc)
+        keysBox.getLocationInWindow(parentLoc)
+        val xInParent = (loc[0] + anchor.width / 2f - width / 2f - parentLoc[0])
+            .coerceIn(dp(4).toFloat(), (keysBox.width - width - dp(4)).coerceAtLeast(dp(4)).toFloat())
+        val yInParent = (loc[1] - height - dp(5) - parentLoc[1]).coerceAtLeast(dp(2).toFloat())
+
+        variantPopupChoices = shown
+        variantPopupViews = views
+        variantSelected = 0
+        variantLeft = xInParent
+        variantTop = yInParent
+        variantWidth = width.toFloat()
+        variantHeight = height.toFloat()
+
+        val pw = PopupWindow(row, width, height, false).apply {
+            // Touches remain with keysBox/TouchEngine so a held finger can scrub the options.
+            isTouchable = false
+            isOutsideTouchable = false
             isClippingEnabled = false
             elevation = dp(12).toFloat()
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         }
-        val loc = IntArray(2)
-        anchor.getLocationInWindow(loc)
-        val x = (loc[0] + anchor.width / 2 - width / 2).coerceAtLeast(dp(4))
-        pw.showAtLocation(anchor, Gravity.NO_GRAVITY, x, (loc[1] - height - dp(5)).coerceAtLeast(dp(4)))
+        pw.showAtLocation(anchor, Gravity.NO_GRAVITY, loc[0] + anchor.width / 2 - width / 2,
+            (loc[1] - height - dp(5)).coerceAtLeast(dp(4)))
         popup = pw
+    }
+
+    private fun selectVariantAt(x: Float, y: Float) {
+        if (variantPopupChoices.isEmpty()) return
+        val inStrip = y >= variantTop - dp(10) && y <= variantTop + variantHeight + dp(10)
+        if (!inStrip) return
+        val raw = ((x - variantLeft - dp(6)) / dp(46)).toInt()
+        val index = raw.coerceIn(0, variantPopupChoices.lastIndex)
+        if (index == variantSelected) return
+        variantSelected = index
+        variantPopupViews.forEachIndexed { i, view ->
+            val selected = i == index
+            view.animate().cancel()
+            view.animate()
+                .scaleX(if (selected) 1.08f else 1f)
+                .scaleY(if (selected) 1.08f else 1f)
+                .translationY(if (selected) -dp(2).toFloat() else 0f)
+                .setDuration(75L)
+                .setInterpolator(OvershootInterpolator(1.15f))
+                .start()
+            view.background = factory.key(action = selected, special = true)
+            view.setTextColor(if (selected) Color.WHITE else look.textColor)
+        }
+    }
+
+    private fun commitSelectedVariant() {
+        val variant = variantPopupChoices.getOrNull(variantSelected)
+        if (variant != null) {
+            feedback(ClickSound.Kind.LETTER)
+            if (variantReplaces) currentInputConnection?.deleteSurroundingText(1, 0)
+            currentInputConnection?.commitText(variant, 1)
+            afterCommit()
+        }
+        dismissPopup()
     }
 
     private fun dismissPopup() {
         popup?.dismiss()
         popup = null
+        variantPopupChoices = emptyList()
+        variantPopupViews = emptyList()
+        variantSelected = -1
+        variantPopupLeftReset()
+    }
+
+    private fun variantPopupLeftReset() {
+        variantLeft = 0f
+        variantTop = 0f
+        variantWidth = 0f
+        variantHeight = 0f
+        variantReplaces = false
     }
 
     private fun soundFor(token: String): ClickSound.Kind = when (token) {
