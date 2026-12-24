@@ -66,6 +66,52 @@ class TypingEngine(
     }
 
     /**
+     * Builds short, personalized phrase completions from locally learned word transitions.
+     * Only the user's own accepted typing patterns are used; no network or model is loaded.
+     */
+    fun suggestPhrases(prefix: String, previousWord: String, limit: Int = 3): List<String> {
+        if (limit <= 0) return emptyList()
+        if (prefix.isNotBlank()) return suggest(prefix, previousWord, limit)
+
+        val previous = previousWord.lowercase()
+        val firstWords = nextWords[previous]
+            ?.entries
+            ?.sortedByDescending { it.value }
+            ?.take(8)
+            .orEmpty()
+
+        val phrases = ArrayList<Pair<String, Int>>()
+        for ((first, firstCount) in firstWords) {
+            val following = nextWords[first]
+                ?.entries
+                ?.sortedByDescending { it.value }
+                ?.take(3)
+                .orEmpty()
+            for ((second, secondCount) in following) {
+                if (first != second) {
+                    // A transition is more valuable when both halves have been learned repeatedly.
+                    phrases += "$first $second" to (firstCount * 2 + secondCount)
+                }
+            }
+        }
+
+        val ranked = phrases.sortedByDescending { it.second }.map { it.first }.distinct()
+        val singles = suggest("", previous, limit)
+        return (ranked + singles).distinct().take(limit)
+    }
+
+    /** Learns every word in an accepted phrase as a local sequence. */
+    fun learnPhrase(phrase: String, previousWord: String) {
+        var previous = previousWord
+        phrase.trim().split(Regex("\\s+"))
+            .filter { it.length >= 2 && it.all(Char::isLetter) }
+            .forEach { word ->
+                learn(word, previous)
+                previous = word
+            }
+    }
+
+    /**
      * Context-aware correction. One-edit fixes are preferred; two-edit fixes
      * require either a learned phrase transition or a very common dictionary word.
      */
