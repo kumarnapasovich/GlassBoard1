@@ -378,6 +378,7 @@ class GlassKeyboardService : InputMethodService() {
         var bestDx = Float.MAX_VALUE
         for (j in 0 until row.childCount) {
             val key = row.getChildAt(j)
+            if (key.tag !is String) continue // Ignore the visual side gutters on centred rows.
             val cx = row.left + key.left + key.width / 2f
             val d = abs(x - cx)
             if (d < bestDx) {
@@ -529,7 +530,9 @@ class GlassKeyboardService : InputMethodService() {
             "ENTER" -> performEnter(currentInputConnection)
             "SHIFT", "123", "ABC", "#+=", "EMOJI", "GLOBE" -> Unit
             else -> if (active.token.length == 1) {
-                val value = if (shifted || capsLock) active.token.uppercase() else active.token
+                // Holding Shift with one finger while tapping a letter with another works too.
+                val heldShift = activePointers.values.any { it.token == "SHIFT" }
+                val value = if (shifted || capsLock || heldShift) active.token.uppercase() else active.token
                 currentInputConnection?.commitText(value, 1)
                 afterCommit()
             }
