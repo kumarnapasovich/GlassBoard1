@@ -73,11 +73,6 @@ class LiveGlassDrawable(look: Look, private val snap: Bitmap) : Drawable() {
         return changed
     }
 
-    override fun setCallback(cb: Callback?) {
-        if (cb == null && shimmer.isStarted) shimmer.cancel()
-        super.setCallback(cb)
-        if (cb != null && isVisible && !shimmer.isStarted) shimmer.start()
-    }
 
     override fun setAlpha(alpha: Int) = Unit
 
