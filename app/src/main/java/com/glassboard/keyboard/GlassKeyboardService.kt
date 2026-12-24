@@ -87,6 +87,11 @@ class GlassKeyboardService : InputMethodService() {
     private var lookDark: Boolean? = null
     private var swiped = false
 
+    // Independent pointer state allows two or more fingers to type concurrently.
+    private data class PointerPress(val token: String, val view: View)
+    private val activePointers = LinkedHashMap<Int, PointerPress>()
+    private var multiTouchMode = false
+
     /** Every second: if the brightness behind the keys changed side, rebuild the keys in the other theme. */
     private val adaptTick = object : Runnable {
         override fun run() {
@@ -253,16 +258,21 @@ class GlassKeyboardService : InputMethodService() {
         updateSuggestions()
     }
 
+    /** Gboard-inspired bottom row; the glass surface and key materials remain GlassBoard's. */
     private fun bottomRow(): List<String> =
-        listOf(if (mode == Mode.LETTERS) "123" else "ABC", "EMOJI", "GLOBE", ",", "SPACE", ".", "ENTER")
+        listOf(if (mode == Mode.LETTERS) "123" else "ABC", "EMOJI", ",", "SPACE", ".", "GLOBE", "ENTER")
 
     private fun keyRow(keys: List<String>): View = LinearLayout(this).apply {
         tag = "row"
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER
+        // The middle QWERTY row is optically centred with half-key gutters, like Gboard.
+        val indent = keys.size == 9 && keys.all { it.length == 1 && it[0].isLetter() }
+        if (indent) addView(View(this@GlassKeyboardService), LinearLayout.LayoutParams(0, 1, 0.5f))
         keys.forEach { k ->
             addView(keyView(k), LinearLayout.LayoutParams(0, dp(look.keyHeight), weightOf(k)))
         }
+        if (indent) addView(View(this@GlassKeyboardService), LinearLayout.LayoutParams(0, 1, 0.5f))
     }
 
     private fun accentRow(choices: List<String>): View = LinearLayout(this).apply {
@@ -340,9 +350,10 @@ class GlassKeyboardService : InputMethodService() {
         if ((shifted || capsLock) && mode == Mode.LETTERS && k.length == 1) k.uppercase() else k
 
     private fun weightOf(k: String): Float = when (k) {
-        "SPACE" -> 3.4f
-        "SHIFT", "BACK", "123", "ABC", "#+=", "ENTER" -> 1.5f
-        "GLOBE", "EMOJI" -> 1.1f
+        "SPACE" -> 4.2f
+        "SHIFT", "BACK", "123", "ABC", "#+=", "ENTER" -> 1.45f
+        "GLOBE", "EMOJI" -> 0.95f
+        "," , "." -> 0.8f
         else -> 1f
     }
 
@@ -399,9 +410,7 @@ class GlassKeyboardService : InputMethodService() {
                 feedback(soundFor(token))
                 when {
                     token == "BACK" -> handler.postDelayed(repeatDelete, 450L).also { deleteOne() }
-                    token == "SPACE" -> {
-                        if (canLongPress(token)) handler.postDelayed(longPress, longPressMs)
-                    }
+                    token == "SPACE" -> if (canLongPress(token)) handler.postDelayed(longPress, longPressMs)
                     else -> {
                         if (popupEnabled && mode == Mode.LETTERS && token.length == 1 && token[0].isLetter()) {
                             showPopup(v, displayChar(token))
@@ -410,7 +419,26 @@ class GlassKeyboardService : InputMethodService() {
                     }
                 }
             }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                // Promote the current gesture into a multi-pointer typing session.
+                if (!multiTouchMode) {
+                    multiTouchMode = true
+                    handler.removeCallbacks(longPress)
+                    handler.removeCallbacks(repeatDelete)
+                    dismissPopup()
+                    activePointers.clear()
+                    val firstView = downView
+                    val firstToken = downToken
+                    if (firstView != null && firstToken != null) {
+                        activePointers[e.getPointerId(0)] = PointerPress(firstToken, firstView)
+                    }
+                    downView = null
+                    downToken = null
+                }
+                addActivePointer(e, e.actionIndex)
+            }
             MotionEvent.ACTION_MOVE -> {
+                if (multiTouchMode) return true
                 val v = downView ?: return true
                 val token = downToken ?: return true
                 if (glidePath.isNotEmpty()) {
@@ -435,12 +463,25 @@ class GlassKeyboardService : InputMethodService() {
                     }
                 }
             }
+            MotionEvent.ACTION_POINTER_UP -> {
+                if (multiTouchMode) {
+                    finishActivePointer(e.getPointerId(e.actionIndex))
+                    return true
+                }
+            }
             MotionEvent.ACTION_UP -> {
+                if (multiTouchMode) {
+                    finishActivePointer(e.getPointerId(e.actionIndex))
+                    activePointers.values.forEach { press(it.view, false) }
+                    activePointers.clear()
+                    multiTouchMode = false
+                    return true
+                }
                 val v = downView
                 val token = downToken
                 handler.removeCallbacks(longPress)
                 handler.removeCallbacks(repeatDelete)
-                dismissPopup()
+                if (!longFired) dismissPopup()
                 if (v != null && token != null) {
                     press(v, false)
                     if (swiped && glidePath.length >= 3 && mode == Mode.LETTERS && !longFired) {
@@ -461,6 +502,9 @@ class GlassKeyboardService : InputMethodService() {
                 handler.removeCallbacks(repeatDelete)
                 dismissPopup()
                 downView?.let { press(it, false) }
+                activePointers.values.forEach { press(it.view, false) }
+                activePointers.clear()
+                multiTouchMode = false
                 downView = null
                 downToken = null
             }
@@ -468,10 +512,35 @@ class GlassKeyboardService : InputMethodService() {
         return true
     }
 
+    private fun addActivePointer(e: MotionEvent, index: Int) {
+        val v = hitKey(e.getX(index), e.getY(index)) ?: return
+        val token = v.tag as? String ?: return
+        activePointers[e.getPointerId(index)] = PointerPress(token, v)
+        press(v, true)
+        feedback(soundFor(token))
+    }
+
+    private fun finishActivePointer(pointerId: Int) {
+        val active = activePointers.remove(pointerId) ?: return
+        press(active.view, false)
+        when (active.token) {
+            "BACK" -> Unit // Backspace already deletes once on initial down; repeat is disabled in multi-touch.
+            "SPACE" -> currentInputConnection?.commitText(" ", 1).also { afterCommit() }
+            "ENTER" -> performEnter(currentInputConnection)
+            "SHIFT", "123", "ABC", "#+=", "EMOJI", "GLOBE" -> Unit
+            else -> if (active.token.length == 1) {
+                val value = if (shifted || capsLock) active.token.uppercase() else active.token
+                currentInputConnection?.commitText(value, 1)
+                afterCommit()
+            }
+        }
+    }
+
     private fun canLongPress(token: String): Boolean =
         token == "GLOBE" ||
             (token == "SPACE" && enabledLangs.size > 1) ||
-            (mode == Mode.LETTERS && token.length == 1 && token[0].isLetter())
+            (mode == Mode.LETTERS && token.length == 1 && token[0].isLetter()) ||
+            token in Layouts.LONG_PRESS_ALT
 
     private fun onLongPress() {
         val token = downToken ?: return
@@ -482,18 +551,19 @@ class GlassKeyboardService : InputMethodService() {
             return
         }
         if (token == "SPACE") {
-            // Long space switches the language, as in Gboard.
             lang = (lang + 1) % enabledLangs.size
             shifted = capsLock || needsAutoCap()
             feedback(ClickSound.Kind.MODIFIER)
             render(animated = true)
             return
         }
-        val base = listOfNotNull(Layouts.ALT[token]) + (currentLang.accents[token] ?: emptyList())
-        if (base.isEmpty()) return
+        val variants = (listOfNotNull(Layouts.ALT[token]) +
+            (currentLang.accents[token] ?: emptyList()) +
+            (Layouts.LONG_PRESS_ALT[token] ?: emptyList())).distinct()
+        if (variants.isEmpty()) return
         feedback(ClickSound.Kind.LETTER)
-        accentChoices = if (shifted || capsLock) base.map { it.uppercase() } else base
-        render()
+        val choices = if (shifted || capsLock) variants.map { it.uppercase() } else variants
+        downView?.let { showVariantsPopup(it, choices) }
     }
 
     /** Springy squash on press, bounce back on release. */
@@ -920,6 +990,53 @@ class GlassKeyboardService : InputMethodService() {
         val loc = IntArray(2)
         anchor.getLocationInWindow(loc)
         pw.showAtLocation(anchor, Gravity.NO_GRAVITY, loc[0] + anchor.width / 2 - w / 2, loc[1] - h - dp(4))
+        popup = pw
+    }
+
+    /** Touchable Gboard-style strip: tap an alternative to insert it without changing layouts. */
+    private fun showVariantsPopup(anchor: View, variants: List<String>) {
+        if (anchor.windowToken == null || variants.isEmpty()) return
+        val itemWidth = dp(46)
+        val height = dp(54)
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(3), dp(4), dp(3))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(15).toFloat()
+                setColor(if (look.dark) Color.rgb(0x24, 0x28, 0x32) else Color.rgb(0xF5, 0xF6, 0xFA))
+                setStroke(dp(1), Style.withAlpha(look.edgeColor, 0xA0))
+            }
+        }
+        variants.take(8).forEach { variant ->
+            row.addView(TextView(this).apply {
+                text = variant
+                textSize = 21f
+                gravity = Gravity.CENTER
+                setTextColor(look.textColor)
+                background = factory.key(action = false, special = false)
+                setOnClickListener {
+                    feedback(ClickSound.Kind.LETTER)
+                    currentInputConnection?.commitText(variant, 1)
+                    dismissPopup()
+                    afterCommit()
+                }
+            }, LinearLayout.LayoutParams(itemWidth, -1).apply {
+                marginStart = dp(2)
+                marginEnd = dp(2)
+            })
+        }
+        val width = itemWidth * variants.take(8).size + dp(12)
+        val pw = PopupWindow(row, width, height, true).apply {
+            isOutsideTouchable = true
+            isClippingEnabled = false
+            elevation = dp(12).toFloat()
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        }
+        val loc = IntArray(2)
+        anchor.getLocationInWindow(loc)
+        val x = (loc[0] + anchor.width / 2 - width / 2).coerceAtLeast(dp(4))
+        pw.showAtLocation(anchor, Gravity.NO_GRAVITY, x, (loc[1] - height - dp(5)).coerceAtLeast(dp(4)))
         popup = pw
     }
 
