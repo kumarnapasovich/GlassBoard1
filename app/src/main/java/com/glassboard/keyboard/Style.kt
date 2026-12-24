@@ -74,6 +74,12 @@ class Look(ctx: Context) {
     fun dp(v: Int): Int = (v * density).toInt()
     fun dpF(v: Int): Float = v * density
 
+    /** Edge glow colour: the colour of the app behind the keys when adaptive, otherwise the accent. */
+    val edgeColor: Int = run {
+        val sampledTint = ScreenProbe.tint
+        if (Prefs.bool(ctx, Prefs.ADAPTIVE) && sampledTint != 0) sampledTint else accent
+    }
+
     val dark = run {
         val sampled = ScreenProbe.dark
         if (Prefs.bool(ctx, Prefs.ADAPTIVE) && sampled != null) sampled else Style.isDark(ctx)
@@ -126,13 +132,17 @@ class KeyFactory(val look: Look) {
             intArrayOf(look.panelTop, look.panelBottom)
         ).apply {
             cornerRadii = radii
-            setStroke(look.dp(1), if (look.dark) Color.argb(0x40, 255, 255, 255) else Color.argb(0x80, 255, 255, 255))
+            setStroke(look.dp(1), Style.withAlpha(look.edgeColor, 0x90))
         }
         val sheen = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(Color.argb(0x33, 255, 255, 255), Color.argb(0, 255, 255, 255))
         ).apply { cornerRadii = radii }
-        return LayerDrawable(arrayOf<Drawable>(glass, sheen))
+        val glow = GradientDrawable(
+            GradientDrawable.Orientation.BOTTOM_TOP,
+            intArrayOf(Style.withAlpha(look.edgeColor, 0x55), Color.TRANSPARENT)
+        ).apply { cornerRadii = radii }
+        return LayerDrawable(arrayOf<Drawable>(glass, sheen, glow))
     }
 
     /** Key background with gap inset built in, so the whole cell stays touchable. */

@@ -96,6 +96,11 @@ class GlassKeyboardService : InputMethodService() {
                 if (sampled != null && sampled != lookDark) {
                     loadSettings()
                     render()
+                } else {
+                    // Same theme, but the colour behind the keys may have changed: refresh the panel edge only.
+                    look = Look(this@GlassKeyboardService)
+                    factory = KeyFactory(look)
+                    root.background = factory.panel()
                 }
                 handler.postDelayed(this, 900L)
             }

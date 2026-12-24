@@ -3,6 +3,7 @@ package com.glassboard.keyboard
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -17,6 +18,8 @@ object ScreenProbe {
     @Volatile var sampleTop = -1
     @Volatile var dark: Boolean? = null
     @Volatile var luminance = -1.0
+    /** Average colour of the strip above the keys: used as the glow on the panel edge. */
+    @Volatile var tint = 0
 
     /** Hysteresis: the theme only flips when the brightness clearly crosses the other threshold. */
     fun update(lum: Double) {
@@ -90,16 +93,25 @@ class ScreenProbeService : AccessibilityService() {
         val y1 = (top - 8).coerceIn(y0, bmp.height - 1)
         var sum = 0.0
         var n = 0
+        var rs = 0.0
+        var gs = 0.0
+        var bs = 0.0
         var y = y0
         while (y <= y1) {
             var x = 0
             while (x < bmp.width) {
-                sum += Style.luminance(bmp.getPixel(x, y))
+                val px = bmp.getPixel(x, y)
+                sum += Style.luminance(px)
+                rs += Color.red(px)
+                gs += Color.green(px)
+                bs += Color.blue(px)
                 n++
                 x += 12
             }
             y += 12
         }
-        return if (n == 0) -1.0 else sum / n
+        if (n == 0) return -1.0
+        tint = Color.rgb((rs / n).toInt(), (gs / n).toInt(), (bs / n).toInt())
+        return sum / n
     }
 }
