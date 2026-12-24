@@ -1,12 +1,14 @@
 package com.glassboard.keyboard
 
-import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.StateListDrawable
 import android.inputmethodservice.InputMethodService
+import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -39,6 +41,7 @@ class GlassKeyboardService : InputMethodService() {
     private var lastSpaceTap = 0L
     private var sentenceCaps = false
     private var dark = false
+    private var keyHeight = 44
     private var accentChoices: List<String>? = null
     private var popup: PopupWindow? = null
     private var spaceLastX = 0f
@@ -52,7 +55,6 @@ class GlassKeyboardService : InputMethodService() {
     }
 
     override fun onCreateInputView(): View {
-        applyGlassWindow()
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(3), dp(8), dp(3), dp(8))
@@ -62,7 +64,13 @@ class GlassKeyboardService : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
-        dark = isDarkMode()
+        dark = Style.isDark(this)
+        keyHeight = when (Prefs.int(this, Prefs.KEY_HEIGHT)) {
+            0 -> 40
+            2 -> 50
+            else -> 44
+        }
+        applyGlassWindow()
         mode = Mode.LETTERS
         capsLock = false
         accentChoices = null
@@ -82,22 +90,23 @@ class GlassKeyboardService : InputMethodService() {
 
     // ---------- window and rendering ----------
 
-    /** Makes the IME window transparent so the blur behind it can show through (Android 12+). */
+    /** Transparent IME window; the blur behind it is set from the settings (Android 12+). */
     private fun applyGlassWindow() {
         val w = window?.window ?: return
         w.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val radius = Prefs.int(this, Prefs.BLUR) * 150 / 100
             try {
-                w.setBackgroundBlurRadius(70)
+                w.setBackgroundBlurRadius(radius)
             } catch (_: Exception) {
-                // Blur is optional; the translucent panel still looks like glass without it.
+                // Blur is optional; the translucent panel still works without it.
             }
         }
     }
 
     private fun render() {
         dismissPopup()
-        root.background = null // transparent panel: only the keys are drawn
+        root.background = panelDrawable()
         root.removeAllViews()
         accentChoices?.let { root.addView(accentRow(it)) }
 
@@ -116,7 +125,7 @@ class GlassKeyboardService : InputMethodService() {
         keys.forEach { k ->
             addView(
                 keyView(k),
-                LinearLayout.LayoutParams(0, dp(44), weightOf(k)).apply {
+                LinearLayout.LayoutParams(0, dp(keyHeight), weightOf(k)).apply {
                     setMargins(dp(3), dp(5), dp(3), dp(5))
                 }
             )
@@ -142,7 +151,7 @@ class GlassKeyboardService : InputMethodService() {
                         render()
                     }
                 },
-                LinearLayout.LayoutParams(dp(50), dp(40)).apply { setMargins(dp(4), dp(2), dp(4), dp(4)) }
+                LinearLayout.LayoutParams(dp(50), dp(keyHeight - 4)).apply { setMargins(dp(4), dp(2), dp(4), dp(4)) }
             )
         }
     }
@@ -210,17 +219,17 @@ class GlassKeyboardService : InputMethodService() {
 
     // ---------- touch handling ----------
 
-    /** Letter keys: show an enlarged preview bubble while pressed. */
+    /** Letter keys: optional preview bubble while pressed. Returns false so click listeners still run. */
     private fun popupTouch(k: String, v: View, e: MotionEvent): Boolean {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                if (mode == Mode.LETTERS && k.length == 1 && k[0].isLetter()) {
+                if (Prefs.bool(this, Prefs.POPUP) && mode == Mode.LETTERS && k.length == 1 && k[0].isLetter()) {
                     showPopup(v, if (shifted || capsLock) k.uppercase() else k)
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> dismissPopup()
         }
-        return false // let the click and long-click listeners still run
+        return false
     }
 
     private fun backTouch(e: MotionEvent): Boolean {
@@ -235,7 +244,7 @@ class GlassKeyboardService : InputMethodService() {
         return true
     }
 
-    /** Tap commits a space; dragging sideways moves the text cursor, like iOS. */
+    /** Tap inserts a space; dragging sideways moves the text cursor, like iOS. */
     private fun spaceTouch(e: MotionEvent): Boolean {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -307,11 +316,13 @@ class GlassKeyboardService : InputMethodService() {
         }
     }
 
-    /** Double space inserts ". " (iOS behaviour). */
+    /** Double space inserts ". " when the setting is on. */
     private fun handleSpace(ic: InputConnection?) {
         val now = System.currentTimeMillis()
         val before = ic?.getTextBeforeCursor(2, 0)?.toString() ?: ""
-        if (now - lastSpaceTap < 600L && before.length == 2 && before[1] == ' ' && before[0].isLetterOrDigit()) {
+        if (Prefs.bool(this, Prefs.DOUBLE_SPACE) &&
+            now - lastSpaceTap < 600L && before.length == 2 && before[1] == ' ' && before[0].isLetterOrDigit()
+        ) {
             ic?.deleteSurroundingText(1, 0)
             ic?.commitText(". ", 1)
             lastSpaceTap = 0L
@@ -333,7 +344,7 @@ class GlassKeyboardService : InputMethodService() {
 
     /** True at the start of a field or after a sentence end, when the field asks for sentence capitalisation. */
     private fun needsAutoCap(): Boolean {
-        if (!sentenceCaps) return false
+        if (!sentenceCaps || !Prefs.bool(this, Prefs.AUTO_CAP)) return false
         val before = currentInputConnection?.getTextBeforeCursor(3, 0)?.toString() ?: return true
         return before.isBlank() || before.endsWith("\n") || Regex("[.!?]\\s+$").containsMatchIn(before)
     }
@@ -395,56 +406,89 @@ class GlassKeyboardService : InputMethodService() {
         popup = null
     }
 
+    /** Key click sound and haptic, both from the settings. */
     private fun tap() {
-        try {
-            val vibrator = getSystemService(Vibrator::class.java) ?: return
-            vibrator.vibrate(VibrationEffect.createOneShot(8, VibrationEffect.DEFAULT_AMPLITUDE))
-        } catch (_: Exception) {
-            // Haptics are optional.
+        if (Prefs.bool(this, Prefs.SOUND)) {
+            (getSystemService(AUDIO_SERVICE) as? AudioManager)?.playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD)
+        }
+        val strength = Prefs.int(this, Prefs.HAPTIC)
+        if (strength > 0) {
+            try {
+                val vibrator = getSystemService(Vibrator::class.java) ?: return
+                vibrator.vibrate(VibrationEffect.createOneShot(strength.toLong(), VibrationEffect.DEFAULT_AMPLITUDE))
+            } catch (_: Exception) {
+                // Haptics are optional.
+            }
         }
     }
 
     // ---------- glass styling ----------
 
-    private fun isDarkMode(): Boolean =
-        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-
     private fun textColor(): Int = if (dark) Color.WHITE else c(0xFF1C1C1E)
 
-    /** Panel: a light tint over the blurred app behind the keyboard. */
-    private fun panelDrawable() = GradientDrawable(
-        GradientDrawable.Orientation.TOP_BOTTOM,
-        if (dark) intArrayOf(c(0x33000000), c(0x66000000))
-        else intArrayOf(c(0x33FFFFFF), c(0x66FFFFFF))
-    ).apply {
-        cornerRadii = floatArrayOf(dp(20).toFloat(), dp(20).toFloat(), dp(20).toFloat(), dp(20).toFloat(), 0f, 0f, 0f, 0f)
+    private fun topRadii(r: Int) = floatArrayOf(
+        r.toFloat(), r.toFloat(), r.toFloat(), r.toFloat(), 0f, 0f, 0f, 0f
+    )
+
+    /** Panel: the chosen tint at the chosen opacity, with a thin lit edge and a soft sheen. */
+    private fun panelDrawable(): Drawable {
+        val presets = Style.BACKGROUNDS
+        val preset = presets[Prefs.int(this, Prefs.BACKGROUND).coerceIn(0, presets.size - 1)]
+        val alpha = Prefs.int(this, Prefs.OPACITY) * 255 / 100
+        val neutral = if (dark) 0xFF000000L else 0xFFFFFFFFL
+        val top = if (preset.top == 0L) neutral else preset.top
+        val bottom = if (preset.top == 0L) neutral else preset.bottom
+
+        val glass = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(Style.withAlpha(top, alpha), Style.withAlpha(bottom, alpha))
+        ).apply {
+            cornerRadii = topRadii(dp(24))
+            setStroke(dp(1), if (dark) c(0x40FFFFFF) else c(0x80FFFFFF))
+        }
+        val sheen = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(c(0x33FFFFFF), c(0x00FFFFFF))
+        ).apply {
+            cornerRadii = topRadii(dp(24))
+        }
+        return LayerDrawable(arrayOf<Drawable>(glass, sheen))
     }
 
-    /** Keys: frosted glass with a lit top edge. Special keys are darker, action keys blue. */
-    private fun keyDrawable(k: String): StateListDrawable {
+    /** Keys: glass body, a lit upper half and a bright pressed state. Action keys use the accent colour. */
+    private fun keyDrawable(k: String): Drawable {
         val action = k == "ENTER" && hasEnterAction()
         val special = k in Layouts.SPECIAL
         val (top, bottom) = when {
-            action -> Pair(c(0xFF0A84FF), c(0xFF0070E0))
-            special && dark -> Pair(c(0x59808A9B), c(0x40525A66))
-            special -> Pair(c(0xB8ABB3C0), c(0x99939BA9))
-            dark -> Pair(c(0x4DFFFFFF), c(0x26FFFFFF))
-            else -> Pair(c(0xF7FFFFFF), c(0xE0FFFFFF))
+            action -> Pair(Style.accent(this), Style.accent(this))
+            special && dark -> Pair(c(0x66808A9B), c(0x4D525A66))
+            special -> Pair(c(0xCCB8C0CC), c(0x99A3ACBA))
+            dark -> Pair(c(0x4DFFFFFF), c(0x1AFFFFFF))
+            else -> Pair(c(0xE6FFFFFF), c(0xB3FFFFFF))
         }
-        val normal = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(top, bottom)).apply {
-            cornerRadius = dp(11).toFloat()
-            setStroke(dp(1), if (dark) c(0x33FFFFFF) else c(0x1A000000))
+        val body = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(top, bottom)).apply {
+            cornerRadius = dp(12).toFloat()
+            setStroke(dp(1), if (dark) c(0x40FFFFFF) else c(0x22000000))
+        }
+        val sheen = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            if (dark) intArrayOf(c(0x66FFFFFF), c(0x00FFFFFF)) else intArrayOf(c(0x99FFFFFF), c(0x00FFFFFF))
+        ).apply {
+            cornerRadius = dp(12).toFloat()
+        }
+        val glass = LayerDrawable(arrayOf<Drawable>(body, sheen)).apply {
+            setLayerInset(1, dp(1), dp(1), dp(1), dp(keyHeight / 2))
         }
         val pressed = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
-            if (dark) intArrayOf(c(0x99FFFFFF), c(0x66FFFFFF)) else intArrayOf(c(0xFFFFFFFF), c(0xFFF2F2F2))
+            if (dark) intArrayOf(c(0x99FFFFFF), c(0x66FFFFFF)) else intArrayOf(c(0xFFFFFFFF), c(0xFFE8E8EE))
         ).apply {
-            cornerRadius = dp(11).toFloat()
+            cornerRadius = dp(12).toFloat()
             setStroke(dp(1), c(0x33000000))
         }
         return StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_pressed), pressed)
-            addState(intArrayOf(), normal)
+            addState(intArrayOf(), glass)
         }
     }
 
