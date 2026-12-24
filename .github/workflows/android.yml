@@ -42,11 +42,11 @@ jobs:
           APK=app/build/outputs/apk/debug/app-debug.apk
           test -s "$APK"
           "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools/35.0.0/aapt" dump badging "$APK" | tee apk-badging.txt
-          grep -q "package: name='com.glassboard.keyboard' versionCode='21' versionName='0.13.0'" apk-badging.txt
+          grep -q "package: name='com.glassboard.keyboard' versionCode='22' versionName='0.14.0'" apk-badging.txt
           unzip -tq "$APK"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: GlassBoard-debug-v0.13.0
+          name: GlassBoard-debug-v0.14.0
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
