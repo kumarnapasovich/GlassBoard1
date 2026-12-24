@@ -27,7 +27,7 @@ class KeyIcon(
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
-        strokeWidth = 2f
+        strokeWidth = 2.15f
     }
 
     override fun draw(canvas: Canvas) {
@@ -64,7 +64,7 @@ class KeyIcon(
                 canvas.drawCircle(10.5f, 10.5f, 6.5f, paint)
                 paint.strokeWidth = 2.6f
                 canvas.drawLine(15.5f, 15.5f, 20.5f, 20.5f, paint)
-                paint.strokeWidth = 2f
+                paint.strokeWidth = 2.15f
             }
             Kind.SEND -> {
                 paint.style = Paint.Style.FILL

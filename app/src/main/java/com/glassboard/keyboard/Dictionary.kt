@@ -1,6 +1,7 @@
 package com.glassboard.keyboard
 
 import android.content.Context
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Word list for one language: a bundled base list (most common words first)
@@ -8,9 +9,11 @@ import android.content.Context
  */
 class Dictionary(context: Context, private val code: String, private val alphabet: String) {
     private val base = HashMap<String, Int>()
-    private val learned = HashMap<String, Int>()
-    private var ordered: List<String> = emptyList()
-    private val priorCache = HashMap<String, Map<Char, Double>>()
+    private val learned = ConcurrentHashMap<String, Int>()
+    @Volatile private var ordered: List<String> = emptyList()
+    private val priorCache = ConcurrentHashMap<String, Map<Char, Double>>()
+    @Volatile private var firstLetterBuckets: Map<Char, List<String>> = emptyMap()
+    @Volatile private var twoLetterBuckets: Map<String, List<String>> = emptyMap()
     private val store = context.getSharedPreferences("learned_words", Context.MODE_PRIVATE)
     private val storeKey = "words_$code"
 
@@ -39,7 +42,18 @@ class Dictionary(context: Context, private val code: String, private val alphabe
     private fun score(w: String): Int = (base[w] ?: 0) + (learned[w] ?: 0) * 300
 
     private fun rebuild() {
-        ordered = (base.keys + learned.keys).toSet().sortedByDescending { score(it) }
+        // Publish an immutable snapshot atomically. Touch scoring can keep reading
+        // the previous snapshot while a newly learned dictionary is being ranked.
+        val rebuilt = (base.keys + learned.keys).toSet().sortedByDescending { score(it) }
+        val first = HashMap<Char, MutableList<String>>()
+        val pairs = HashMap<String, MutableList<String>>()
+        rebuilt.forEach { word ->
+            if (word.isNotEmpty()) first.getOrPut(word[0]) { ArrayList() }.add(word)
+            if (word.length >= 2) pairs.getOrPut(word.substring(0, 2)) { ArrayList() }.add(word)
+        }
+        firstLetterBuckets = first.mapValues { it.value.toList() }
+        twoLetterBuckets = pairs.mapValues { it.value.toList() }
+        ordered = rebuilt
         priorCache.clear()
     }
 
@@ -76,7 +90,12 @@ class Dictionary(context: Context, private val code: String, private val alphabe
     /** Words that start with [prefix] (already lowercase), most common first. */
     fun completions(prefix: String, limit: Int): List<String> {
         if (prefix.isEmpty()) return emptyList()
-        return ordered.asSequence()
+        val candidates = if (prefix.length >= 2) {
+            twoLetterBuckets[prefix.substring(0, 2)].orEmpty()
+        } else {
+            firstLetterBuckets[prefix[0]].orEmpty()
+        }
+        return candidates.asSequence()
             .filter { it.length > prefix.length && it.startsWith(prefix) }
             .take(limit)
             .toList()
@@ -142,11 +161,27 @@ class Dictionary(context: Context, private val code: String, private val alphabe
         return i == word.length
     }
 
+    /** Most frequently used words added by the user, for the personal dictionary screen. */
+    fun learnedWords(limit: Int = 100): List<String> =
+        learned.entries.sortedByDescending { it.value }.take(limit).map { it.key }
+
+    /** Removes a learned boost. A word in the bundled base dictionary remains valid. */
+    fun forget(word: String) {
+        if (learned.remove(word.lowercase()) != null) {
+            rebuild()
+            persistLearned()
+        }
+    }
+
     fun learn(word: String) {
         val w = word.lowercase()
         if (w.length < 2 || w.any { !it.isLetter() }) return
         learned[w] = (learned[w] ?: 0) + 1
         rebuild()
+        persistLearned()
+    }
+
+    private fun persistLearned() {
         store.edit().putString(
             storeKey,
             learned.entries.sortedByDescending { it.value }.take(2000)

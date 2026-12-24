@@ -1,6 +1,7 @@
 package com.glassboard.keyboard
 
 import android.content.ClipboardManager
+import android.content.ClipDescription
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
@@ -16,19 +17,23 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.animation.OvershootInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import android.widget.BaseAdapter
 import android.widget.FrameLayout
+import android.widget.GridView
 import android.widget.LinearLayout
 import android.widget.PopupWindow
 import android.widget.ScrollView
 import android.widget.TextView
+import java.util.concurrent.Executors
 import kotlin.math.abs
 
 class GlassKeyboardService : InputMethodService() {
 
-    private enum class Mode { LETTERS, SYMBOLS, MORE_SYMBOLS, EMOJI, SEARCH }
+    private enum class Mode { LETTERS, SYMBOLS, MORE_SYMBOLS, EMOJI, SEARCH, CLIPBOARD }
 
     private lateinit var root: LinearLayout
     private lateinit var suggestBar: LinearLayout
@@ -37,11 +42,20 @@ class GlassKeyboardService : InputMethodService() {
     private lateinit var look: Look
     private lateinit var factory: KeyFactory
     private val suggestViews = mutableListOf<TextView>()
+    private lateinit var undoView: TextView
+    private var lastCorrection: Pair<String, String>? = null
     private var suggestions: List<String> = emptyList()
 
     private val handler = Handler(Looper.getMainLooper())
+    private val typingExecutor = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "GlassBoard-Typing").apply { isDaemon = true }
+    }
+    @Volatile private var suggestionGeneration = 0
     private val dictionaries = HashMap<String, Dictionary>()
     private val typingEngines = HashMap<String, TypingEngine>()
+    private val clipboardHistory by lazy { ClipboardHistory(this) }
+    private val clipboardManager by lazy { getSystemService(ClipboardManager::class.java) }
+    private val clipboardWatcher = ClipboardManager.OnPrimaryClipChangedListener { captureClipboard() }
     private var click: ClickSound? = null
 
     private var enabledLangs: List<Layouts.Lang> = listOf(Layouts.ALL.getValue("en"))
@@ -55,6 +69,13 @@ class GlassKeyboardService : InputMethodService() {
     private var popupEnabled = true
     private var accentChoices: List<String>? = null
     private var popup: PopupWindow? = null
+    private var variantPopupChoices: List<String> = emptyList()
+    private var variantPopupViews: List<TextView> = emptyList()
+    private var variantSelected = -1
+    private var variantLeft = 0f
+    private var variantTop = 0f
+    private var variantWidth = 0f
+    private var variantHeight = 0f
 
     // All touch handling lives in TouchEngine; this service only supplies key geometry and acts on decisions.
     // Set when a variant is picked after a long press on a letter that was already typed.
@@ -66,14 +87,22 @@ class GlassKeyboardService : InputMethodService() {
     private val currentLang: Layouts.Lang
         get() = enabledLangs[lang.coerceIn(0, enabledLangs.size - 1)]
 
-    private fun dictionary(): Dictionary {
-        val l = currentLang
-        return dictionaries.getOrPut(l.code) { Dictionary(this, l.code, l.alphabet) }
-    }
+    private fun dictionary(language: Layouts.Lang = currentLang): Dictionary =
+        dictionaries.getOrPut(language.code) { Dictionary(this, language.code, language.alphabet) }
 
-    private fun typingEngine(): TypingEngine {
-        val l = currentLang
-        return typingEngines.getOrPut(l.code) { TypingEngine(this, dictionary(), l.code) }
+    private fun typingEngine(language: Layouts.Lang = currentLang): TypingEngine =
+        typingEngines.getOrPut(language.code) { TypingEngine(this, dictionary(language), language.code) }
+
+    private fun languageForWord(word: String): Layouts.Lang {
+        val lower = word.lowercase()
+        val cyrillic = lower.any { it in 'а'..'я' || it in "іїєґ" }
+        if (cyrillic) {
+            val code = if (lower.any { it in "іїєґ" }) "uk" else "ru"
+            return enabledLangs.firstOrNull { it.code == code } ?: Layouts.ALL.getValue(code)
+        }
+        return currentLang.takeIf { it.code !in setOf("ru", "uk") }
+            ?: enabledLangs.firstOrNull { it.code !in setOf("ru", "uk") }
+            ?: Layouts.ALL.getValue("en")
     }
 
     private var lookDark: Boolean? = null
@@ -103,6 +132,7 @@ class GlassKeyboardService : InputMethodService() {
 
 
     override fun onCreateInputView(): View {
+        Emoji.load(this)
         suggestBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -132,10 +162,18 @@ class GlassKeyboardService : InputMethodService() {
                 text = "📋"
                 textSize = 16f
                 gravity = Gravity.CENTER
-                setOnClickListener { pasteClipboard() }
+                setOnClickListener { mode = Mode.CLIPBOARD; render(animated = true) }
             },
             LinearLayout.LayoutParams(dp(44), -1)
         )
+        undoView = TextView(this).apply {
+            text = ""
+            textSize = 18f
+            gravity = Gravity.CENTER
+            setOnClickListener { undoLastCorrection() }
+        }
+        suggestBar.addView(undoView, LinearLayout.LayoutParams(dp(34), -1))
+        renderUndoView()
         keysBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setOnTouchListener { _, e -> onKeysTouch(e) }
@@ -159,7 +197,12 @@ class GlassKeyboardService : InputMethodService() {
         ScreenProbe.active = Prefs.bool(this, Prefs.ADAPTIVE)
         handler.removeCallbacks(adaptTick)
         handler.post(adaptTick)
+        if (Prefs.bool(this, Prefs.CLIPBOARD_HISTORY)) {
+            try { clipboardManager?.addPrimaryClipChangedListener(clipboardWatcher) } catch (_: Exception) { }
+        }
         mode = Mode.LETTERS
+        lastCorrection = null
+        renderUndoView()
         capsLock = false
         accentChoices = null
         skinChoices = null
@@ -172,14 +215,20 @@ class GlassKeyboardService : InputMethodService() {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        suggestionGeneration++
+        lastCorrection = null
+        renderUndoView()
         handler.removeCallbacksAndMessages(null)
         touchEngine.cancelAll()
         ScreenProbe.active = false
+        try { clipboardManager?.removePrimaryClipChangedListener(clipboardWatcher) } catch (_: Exception) { }
         dismissPopup()
         super.onFinishInputView(finishingInput)
     }
 
     override fun onDestroy() {
+        suggestionGeneration++
+        typingExecutor.shutdownNow()
         click?.release()
         click = null
         super.onDestroy()
@@ -225,6 +274,8 @@ class GlassKeyboardService : InputMethodService() {
         keysBox.removeAllViews()
         if (mode == Mode.EMOJI) {
             keysBox.addView(emojiPanel(), LinearLayout.LayoutParams(-1, dp(look.keyHeight * 4)))
+        } else if (mode == Mode.CLIPBOARD) {
+            keysBox.addView(clipboardPanel(), LinearLayout.LayoutParams(-1, dp(look.keyHeight * 4)))
         } else {
             accentChoices?.let { keysBox.addView(accentRow(it)) }
             if (mode == Mode.SEARCH) addSearchPanel()
@@ -360,10 +411,10 @@ class GlassKeyboardService : InputMethodService() {
         if ((shifted || capsLock) && mode == Mode.LETTERS && k.length == 1) k.uppercase() else k
 
     private fun weightOf(k: String): Float = when (k) {
-        "SPACE" -> 4.2f
-        "SHIFT", "BACK", "123", "ABC", "#+=", "ENTER" -> 1.45f
-        "GLOBE", "EMOJI" -> 0.95f
-        "," , "." -> 0.8f
+        "SPACE" -> 4.0f
+        "SHIFT", "BACK", "123", "ABC", "#+=", "ENTER" -> 1.35f
+        "GLOBE", "EMOJI" -> 1.05f
+        "," , "." -> 0.85f
         else -> 1f
     }
 
@@ -373,8 +424,6 @@ class GlassKeyboardService : InputMethodService() {
         TouchEngine(
             handler = handler,
             keys = ::touchKeys,
-            prefix = ::currentWord,
-            prior = { dictionary().nextLetters(it) },
             sink = touchSink
         )
     }
@@ -412,8 +461,12 @@ class GlassKeyboardService : InputMethodService() {
         }
 
         override fun commit(token: String) {
-            // Backspace is an action, not text: delete one character (repeat is driven by TouchEngine).
-            if (token == "BACK") deleteOne() else onKey(token)
+            // Backspace is an action, not text. TouchEngine escalates to whole words on a long hold.
+            when (token) {
+                "BACK" -> deleteOne()
+                "BACK_WORD" -> deleteWord()
+                else -> onKey(token)
+            }
         }
 
         override fun preview(key: TouchEngine.Key) {
@@ -429,6 +482,10 @@ class GlassKeyboardService : InputMethodService() {
             sendDownUpKeyEvents(if (dir > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT)
 
         override fun glide(path: String) = commitGlide(path, replaceFirst = true)
+
+        override fun variantMove(x: Float, y: Float) = selectVariantAt(x, y)
+
+        override fun variantRelease() = commitSelectedVariant()
     }
 
     private fun onKeysTouch(e: MotionEvent): Boolean {
@@ -496,6 +553,7 @@ class GlassKeyboardService : InputMethodService() {
     // ---------- input ----------
 
     private fun onKey(k: String) {
+        if (k.length == 1 && k[0].isLetter()) clearCorrectionUndo()
         dismissPopup()
         if (mode == Mode.SEARCH) {
             when {
@@ -566,7 +624,8 @@ class GlassKeyboardService : InputMethodService() {
                 afterCommit()
             }
             else -> {
-                ic?.commitText(if (shifted || capsLock) k.uppercase() else k, 1)
+                val output = if (shifted || capsLock) k.uppercase() else k
+                if (!commitSmartCharacter(ic, output)) ic?.commitText(output, 1)
                 afterCommit()
             }
         }
@@ -576,6 +635,12 @@ class GlassKeyboardService : InputMethodService() {
     private fun handleSpace(ic: InputConnection?) {
         val now = System.currentTimeMillis()
         val before = ic?.getTextBeforeCursor(2, 0)?.toString() ?: ""
+        // Smart punctuation already inserts a trailing space; a manual space should not duplicate it.
+        if (before.length == 2 && before[1] == ' ' && before[0] in ".!?:;") {
+            lastSpaceTap = 0L
+            afterCommit()
+            return
+        }
         if (Prefs.bool(this, Prefs.DOUBLE_SPACE) && now - lastSpaceTap < 600L &&
             before.length == 2 && before[1] == ' ' && before[0].isLetterOrDigit()
         ) {
@@ -590,12 +655,30 @@ class GlassKeyboardService : InputMethodService() {
         afterCommit()
     }
 
+    private fun isExcludedEditorField(): Boolean {
+        val inputType = currentInputEditorInfo?.inputType ?: return false
+        val inputClass = inputType and InputType.TYPE_MASK_CLASS
+        val variation = inputType and InputType.TYPE_MASK_VARIATION
+        return (inputClass == InputType.TYPE_CLASS_TEXT && variation in setOf(
+            InputType.TYPE_TEXT_VARIATION_PASSWORD,
+            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+            InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
+            InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+            InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS,
+            InputType.TYPE_TEXT_VARIATION_URI
+        )) || (inputClass == InputType.TYPE_CLASS_NUMBER &&
+            variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD)
+    }
+
     private fun finishWord(ic: InputConnection?) {
+        if (isPasswordField()) return
         val word = currentWord()
         if (word.length < 2) return
         val previous = previousWord()
-        val dict = dictionary()
-        val engine = typingEngine()
+        val previousPrevious = previousPreviousWord()
+        val language = languageForWord(word)
+        val dict = dictionary(language)
+        val engine = typingEngine(language)
         val lower = word.lowercase()
         val protectedCapitalization = word.firstOrNull()?.isUpperCase() == true && previous.isNotEmpty()
         if (Prefs.bool(this, Prefs.AUTOCORRECT) &&
@@ -603,30 +686,47 @@ class GlassKeyboardService : InputMethodService() {
             !protectedCapitalization &&
             !dict.contains(lower)
         ) {
-            val fixed = engine.correct(lower, previous)
-            if (fixed != null) {
-                val out = if (word[0].isUpperCase()) fixed.replaceFirstChar { it.uppercase() } else fixed
-                ic?.deleteSurroundingText(word.length, 0)
-                ic?.commitText(out, 1)
-                engine.learn(fixed, previous)
-                return
+            // Correction can be expensive for a large dictionary; never run it on the input thread.
+            typingExecutor.execute {
+                val fixed = engine.correct(lower, previous, previousPrevious)
+                if (fixed != null) {
+                    handler.post {
+                        val active = currentInputConnection
+                        val before = active?.getTextBeforeCursor(word.length + 1, 0)?.toString()
+                        // Apply only if the same word is still immediately before the cursor.
+                        if (active != null && active === ic && before == "$word ") {
+                            val out = if (word[0].isUpperCase()) fixed.replaceFirstChar { it.uppercase() } else fixed
+                            active.deleteSurroundingText(word.length + 1, 0)
+                            active.commitText("$out ", 1)
+                            lastCorrection = word to out
+                            renderUndoView()
+                            learnAsync(fixed, previous, language, previousPrevious)
+                            updateSuggestions()
+                        }
+                    }
+                } else {
+                    engine.learn(lower, previous, previousPrevious)
+                }
             }
+            return
         }
-        engine.learn(lower, previous)
+        learnAsync(lower, previous, language, previousPrevious)
     }
 
     /** Swipe typing: the letters the finger passed over become the best matching word. */
     private fun commitGlide(path: String, replaceFirst: Boolean) {
+        if (isPasswordField()) return
         val ic = currentInputConnection ?: return
         val word = dictionary().glide(path) ?: return
         if (replaceFirst) ic.deleteSurroundingText(1, 0)
         val previous = previousWord()
+        val previousPrevious = previousPreviousWord()
         val out = if (shifted || capsLock) word.replaceFirstChar { it.uppercase() } else word
         val before = ic.getTextBeforeCursor(1, 0)?.toString() ?: ""
         val lead = if (before.isNotEmpty() && !before[0].isWhitespace()) " " else ""
         feedback(ClickSound.Kind.LETTER)
         ic.commitText("$lead$out ", 1)
-        typingEngine().learn(word, previous)
+        learnAsync(word, previous, languageForWord(word), previousPrevious)
         lastSpaceTap = 0L
         afterCommit()
     }
@@ -636,11 +736,13 @@ class GlassKeyboardService : InputMethodService() {
         val ic = currentInputConnection ?: return
         val typed = currentWord()
         val previous = previousWord()
+        val previousPrevious = previousPreviousWord()
+        clearCorrectionUndo()
         feedback(ClickSound.Kind.LETTER)
         ic.deleteSurroundingText(typed.length, 0)
         val fixed = if (typed.isNotEmpty() && typed[0].isUpperCase()) s.replaceFirstChar { it.uppercase() } else s
         ic.commitText("$fixed ", 1)
-        typingEngine().learn(fixed, previous)
+        learnAsync(fixed, previous, languageForWord(fixed), previousPrevious)
         lastSpaceTap = 0L
         afterCommit()
     }
@@ -654,6 +756,146 @@ class GlassKeyboardService : InputMethodService() {
         if (prevShifted != shifted || prevAccent) render() else updateSuggestions()
     }
 
+    /** Clipboard listener runs only while the keyboard is visible. Android-marked sensitive clips are ignored. */
+    private fun captureClipboard() {
+        if (!Prefs.bool(this, Prefs.CLIPBOARD_HISTORY)) return
+        handler.post {
+            try {
+                val clip = clipboardManager?.primaryClip ?: return@post
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    clip.description.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false) == true
+                ) return@post
+                if (clip.itemCount <= 0) return@post
+                val value = clip.getItemAt(0).coerceToText(this)?.toString() ?: return@post
+                clipboardHistory.record(value)
+            } catch (_: Exception) { }
+        }
+    }
+
+    private fun clipboardPanel(): View {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(5), dp(3), dp(5), dp(3))
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(TextView(this).apply {
+            text = "Буфер обмена"
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(look.textColor)
+            gravity = Gravity.CENTER_VERTICAL
+        }, LinearLayout.LayoutParams(0, dp(38), 1f))
+        header.addView(smallKey("Очистить") {
+            clipboardHistory.clearUnpinned()
+            render()
+        }, LinearLayout.LayoutParams(dp(82), dp(34)))
+        header.addView(smallKey("Готово") {
+            mode = Mode.LETTERS
+            render(animated = true)
+        }, LinearLayout.LayoutParams(dp(72), dp(34)))
+        panel.addView(header, LinearLayout.LayoutParams(-1, dp(40)))
+
+        val scroll = ScrollView(this)
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val items = clipboardHistory.items()
+        if (items.isEmpty()) {
+            list.addView(TextView(this).apply {
+                text = "Скопированные фрагменты появятся здесь. Удерживай запись, чтобы закрепить её."
+                textSize = 13f
+                setTextColor(look.textColor)
+                gravity = Gravity.CENTER
+                setPadding(dp(12), dp(20), dp(12), dp(20))
+            })
+        } else {
+            items.forEach { item ->
+                val row = TextView(this).apply {
+                    text = (if (item.pinned) "📌  " else "") + item.text.replace("\n", " ")
+                    textSize = 14f
+                    maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setTextColor(look.textColor)
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(12), dp(8), dp(12), dp(8))
+                    background = factory.key(action = false, special = false)
+                    setOnClickListener {
+                        currentInputConnection?.commitText(item.text, 1)
+                        feedback(ClickSound.Kind.LETTER)
+                        mode = Mode.LETTERS
+                        afterCommit()
+                    }
+                    setOnLongClickListener {
+                        clipboardHistory.togglePinned(item.text)
+                        render()
+                        true
+                    }
+                }
+                list.addView(row, LinearLayout.LayoutParams(-1, dp(52)).apply {
+                    bottomMargin = dp(4)
+                })
+            }
+        }
+        scroll.addView(list)
+        panel.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        return panel
+    }
+
+    /** Smart pairs, skip-over closers, typographic dashes and context-aware punctuation spacing. */
+    private fun commitSmartCharacter(ic: InputConnection?, value: String): Boolean {
+        if (!Prefs.bool(this, Prefs.SMART_PUNCTUATION) || ic == null || value.length != 1) return false
+        val inputType = currentInputEditorInfo?.inputType ?: 0
+        val variation = inputType and InputType.TYPE_MASK_VARIATION
+        if ((inputType and InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT ||
+            variation in setOf(
+                InputType.TYPE_TEXT_VARIATION_PASSWORD,
+                InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+                InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
+                InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+                InputType.TYPE_TEXT_VARIATION_URI
+            )
+        ) return false
+
+        val before = ic.getTextBeforeCursor(3, 0)?.toString().orEmpty()
+        val after = ic.getTextAfterCursor(2, 0)?.toString().orEmpty()
+        val ch = value[0]
+        val pairs = mapOf('(' to ')', '[' to ']', '{' to '}', '“' to '”')
+        val quoteOpening = (ch == '"' || ch == '«') &&
+            (before.isEmpty() || before.last().isWhitespace() || "([{—".contains(before.last()))
+        val close = pairs[ch]
+        if (close != null || quoteOpening) {
+            val ending = close ?: if (ch == '«') '»' else '"'
+            ic.commitText("$ch$ending", 1)
+            sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_LEFT)
+            return true
+        }
+        if ((ch == '"' || ch == '»' || ch == ')' || ch == ']' || ch == '}') && after.startsWith(ch.toString())) {
+            sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_RIGHT)
+            return true
+        }
+        if (ch == '-' && before.endsWith("--")) {
+            ic.deleteSurroundingText(2, 0)
+            ic.commitText("—", 1)
+            return true
+        }
+        if (ch == '.' && before.endsWith("..")) {
+            ic.deleteSurroundingText(2, 0)
+            ic.commitText("…", 1)
+            return true
+        }
+        if (ch in setOf('.', ',', '!', '?', ':', ';')) {
+            val decimal = ch in setOf('.', ',') &&
+                before.lastOrNull()?.isDigit() == true && after.firstOrNull()?.isDigit() == true
+            val nextIsClosing = after.firstOrNull()?.let { it in setOf(')', ']', '}', '"', '»') } == true
+            if (!decimal && !nextIsClosing && (after.isEmpty() || !after.first().isWhitespace())) {
+                ic.commitText("$ch ", 1)
+                return true
+            }
+        }
+        return false
+    }
+
     /** Inserts the current clipboard text, if there is any. */
     private fun pasteClipboard() {
         val clipboard = getSystemService(ClipboardManager::class.java) ?: return
@@ -665,13 +907,49 @@ class GlassKeyboardService : InputMethodService() {
         afterCommit()
     }
 
+    /** Dictionary ranking and persistence can be expensive; serialize them off the input thread. */
+    private fun learnAsync(
+        word: String,
+        previous: String,
+        language: Layouts.Lang = languageForWord(word),
+        previousPrevious: String = previousPreviousWord()
+    ) {
+        if (isPasswordField()) return
+        val engine = typingEngine(language)
+        typingExecutor.execute { engine.learn(word, previous, previousPrevious) }
+    }
+
     private fun deleteOne() {
+        clearCorrectionUndo()
         if (mode == Mode.SEARCH) {
             emojiQuery = emojiQuery.dropLast(1)
             fillSearch()
             return
         }
         currentInputConnection?.deleteSurroundingTextInCodePoints(1, 0)
+        updateSuggestions()
+    }
+
+    /** Deletes the word before the cursor, including adjacent whitespace. */
+    private fun deleteWord() {
+        clearCorrectionUndo()
+        if (mode == Mode.SEARCH) {
+            emojiQuery = emojiQuery.trimEnd().substringBeforeLast(' ', "")
+            fillSearch()
+            return
+        }
+        val ic = currentInputConnection ?: return
+        val before = ic.getTextBeforeCursor(160, 0)?.toString().orEmpty()
+        val trimmed = before.trimEnd()
+        val match = Regex("[\\p{L}\\p{N}_]+$").find(trimmed)
+        if (match == null) {
+            ic.deleteSurroundingTextInCodePoints(1, 0)
+        } else {
+            val trailingWhitespace = before.length - trimmed.length
+            val precedingWhitespace = trimmed.dropLast(match.value.length).takeLastWhile { it.isWhitespace() }.length
+            val count = match.value.length + trailingWhitespace + precedingWhitespace
+            ic.deleteSurroundingText(count, 0)
+        }
         updateSuggestions()
     }
 
@@ -692,22 +970,93 @@ class GlassKeyboardService : InputMethodService() {
         return WORD_END.find(normalized)?.value?.lowercase() ?: ""
     }
 
+    /** Word before [previousWord], used for local three-word phrase prediction. */
+    private fun previousPreviousWord(): String {
+        val before = currentInputConnection?.getTextBeforeCursor(180, 0)?.toString() ?: return ""
+        val current = currentWord()
+        val completed = if (current.isNotEmpty() && before.endsWith(current)) before.dropLast(current.length) else before
+        val words = Regex("[\\p{L}]+").findAll(completed).map { it.value.lowercase() }.toList()
+        return words.getOrNull(words.lastIndex - 1).orEmpty()
+    }
+
     private fun updateSuggestions() {
-        val enabled = Prefs.bool(this, Prefs.SUGGEST) && mode == Mode.LETTERS
-        suggestions = if (!enabled) {
-            emptyList()
-        } else {
-            val typed = currentWord()
-            val ranked = typingEngine().suggest(typed, previousWord(), 3)
-            if (typed.isEmpty()) ranked else {
+        val generation = ++suggestionGeneration
+        val enabled = Prefs.bool(this, Prefs.SUGGEST) && mode == Mode.LETTERS && !isPasswordField()
+        if (!enabled) {
+            suggestions = emptyList()
+            renderSuggestionViews()
+            return
+        }
+
+        // Rank across enabled dictionaries; keep Cyrillic and Latin suggestions in their own script.
+        val typed = currentWord()
+        val previous = previousWord()
+        val cyrillic = typed.any { it in 'а'..'я' || it in "іїєґ" }
+        val contextCyrillic = previous.any { it in 'а'..'я' || it in "іїєґ" }
+        val matching = enabledLangs.filter { language ->
+            if (typed.isNotEmpty()) {
+                if (cyrillic) language.code in setOf("ru", "uk") else language.code !in setOf("ru", "uk")
+            } else if (previous.isNotEmpty()) {
+                if (contextCyrillic) language.code in setOf("ru", "uk") else language.code !in setOf("ru", "uk")
+            } else {
+                language.code == currentLang.code
+            }
+        }.sortedBy { if (it.code == currentLang.code) 0 else 1 }
+        val engines = matching.map { typingEngine(it) }
+        val previousPrevious = previousPreviousWord()
+        suggestions = if (typed.isEmpty()) emptyList() else listOf(typed)
+        renderSuggestionViews()
+
+        typingExecutor.execute {
+            if (generation != suggestionGeneration) return@execute
+            val ranked = engines.flatMap { it.suggest(typed, previous, previousPrevious, 3) }.distinct()
+            val result = if (typed.isEmpty()) ranked else {
                 (listOf(typed) + ranked.filterNot { it.equals(typed, ignoreCase = true) }).take(3)
             }
+            handler.post {
+                if (generation != suggestionGeneration || !::suggestBar.isInitialized) return@post
+                suggestions = result
+                renderSuggestionViews()
+            }
         }
+    }
+
+    private fun renderSuggestionViews() {
         suggestViews.forEachIndexed { i, tv ->
             tv.text = suggestions.getOrNull(i) ?: ""
             tv.setTextColor(look.textColor)
             tv.typeface = if (i == 1) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
         }
+    }
+
+    private fun renderUndoView() {
+        if (!::undoView.isInitialized) return
+        undoView.text = if (lastCorrection != null) "↶" else ""
+        undoView.alpha = if (lastCorrection != null) 1f else 0f
+        undoView.isEnabled = lastCorrection != null
+        undoView.contentDescription = if (lastCorrection != null) "Отменить автозамену" else null
+    }
+
+    private fun clearCorrectionUndo() {
+        if (lastCorrection != null) {
+            lastCorrection = null
+            renderUndoView()
+        }
+    }
+
+    /** Restore the exact word that was replaced by autocorrection, if it is still at the cursor. */
+    private fun undoLastCorrection() {
+        val correction = lastCorrection ?: return
+        val ic = currentInputConnection ?: return
+        val corrected = correction.second
+        val before = ic.getTextBeforeCursor(corrected.length + 1, 0)?.toString()
+        if (before == "$corrected ") {
+            ic.deleteSurroundingText(corrected.length + 1, 0)
+            ic.commitText("${correction.first} ", 1)
+        }
+        lastCorrection = null
+        renderUndoView()
+        updateSuggestions()
     }
 
     private fun needsAutoCap(): Boolean {
@@ -771,36 +1120,46 @@ class GlassKeyboardService : InputMethodService() {
         tabs.addView(smallKey("⌫") { deleteOne() }, LinearLayout.LayoutParams(0, dp(38), 1.6f))
 
         val items = cats[emojiCategory].second
-        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        if (items.isEmpty()) {
-            grid.addView(TextView(this).apply {
-                text = "Здесь будут недавние эмодзи"
-                setTextColor(look.textColor)
-                gravity = Gravity.CENTER
-                setPadding(0, dp(20), 0, 0)
-            })
-        }
-        items.chunked(8).forEach { chunk ->
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            chunk.forEach { e ->
-                row.addView(TextView(this).apply {
-                    text = e
-                    textSize = 24f
-                    gravity = Gravity.CENTER
-                    setOnClickListener { insertEmoji(e) }
-                    setOnLongClickListener {
-                        Emoji.toneVariants(e)?.let {
-                            skinChoices = it
-                            render()
-                        }
-                        true
+        val grid = GridView(this).apply {
+            numColumns = 8
+            horizontalSpacing = dp(1)
+            verticalSpacing = dp(1)
+            stretchMode = GridView.STRETCH_COLUMN_WIDTH
+            clipToPadding = false
+            adapter = object : BaseAdapter() {
+                override fun getCount(): Int = items.size
+                override fun getItem(position: Int): String = items[position]
+                override fun getItemId(position: Int): Long = position.toLong()
+                override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View {
+                    val cell = (convertView as? TextView) ?: TextView(this@GlassKeyboardService).apply {
+                        gravity = Gravity.CENTER
+                        textSize = 24f
+                        includeFontPadding = false
+                        layoutParams = ViewGroup.LayoutParams(-1, dp(look.keyHeight))
                     }
-                }, LinearLayout.LayoutParams(0, dp(look.keyHeight), 1f))
+                    cell.text = items[position]
+                    return cell
+                }
             }
-            repeat(8 - chunk.size) {
-                row.addView(View(this), LinearLayout.LayoutParams(0, dp(look.keyHeight), 1f))
+            setOnItemClickListener { _, _, position, _ -> insertEmoji(items[position]) }
+            setOnItemLongClickListener { _, _, position, _ ->
+                Emoji.toneVariants(items[position])?.let {
+                    skinChoices = it
+                    render()
+                }
+                true
             }
-            grid.addView(row)
+        }
+        val emptyGrid = TextView(this).apply {
+            text = "Здесь будут недавние эмодзи"
+            setTextColor(look.textColor)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(20), 0, 0)
+        }
+        val gridContainer = FrameLayout(this).apply {
+            addView(grid, FrameLayout.LayoutParams(-1, -1))
+            addView(emptyGrid, FrameLayout.LayoutParams(-1, -1))
+            grid.emptyView = emptyGrid
         }
 
         return LinearLayout(this).apply {
@@ -820,7 +1179,7 @@ class GlassKeyboardService : InputMethodService() {
             }
             addView(tabs, LinearLayout.LayoutParams(-1, dp(38)))
             addView(
-                ScrollView(this@GlassKeyboardService).apply { addView(grid) },
+                gridContainer,
                 LinearLayout.LayoutParams(-1, dp(look.keyHeight * 4 - 38))
             )
         }
@@ -921,9 +1280,14 @@ class GlassKeyboardService : InputMethodService() {
         popup = pw
     }
 
-    /** Touchable Gboard-style strip: tap an alternative to insert it without changing layouts. */
+    /**
+     * Gboard-style long-press picker. The first variant is highlighted immediately;
+     * sliding the still-held finger across the strip moves the animated selection.
+     * Releasing commits the highlighted variant, so no second tap is required.
+     */
     private fun showVariantsPopup(anchor: View, variants: List<String>) {
         if (anchor.windowToken == null || variants.isEmpty()) return
+        val shown = variants.take(8)
         val itemWidth = dp(46)
         val height = dp(54)
         val row = LinearLayout(this).apply {
@@ -936,45 +1300,106 @@ class GlassKeyboardService : InputMethodService() {
                 setStroke(dp(1), Style.withAlpha(look.edgeColor, 0xA0))
             }
         }
-        variants.take(8).forEach { variant ->
-            row.addView(TextView(this).apply {
+        val views = shown.mapIndexed { index, variant ->
+            TextView(this).apply {
                 text = variant
                 textSize = 21f
                 gravity = Gravity.CENTER
-                setTextColor(look.textColor)
-                background = factory.key(action = false, special = false)
-                setOnClickListener {
-                    feedback(ClickSound.Kind.LETTER)
-                    if (variantReplaces) {
-                        currentInputConnection?.deleteSurroundingText(1, 0)
-                        variantReplaces = false
-                    }
-                    currentInputConnection?.commitText(variant, 1)
-                    dismissPopup()
-                    afterCommit()
-                }
-            }, LinearLayout.LayoutParams(itemWidth, -1).apply {
-                marginStart = dp(2)
-                marginEnd = dp(2)
-            })
+                includeFontPadding = false
+                background = factory.key(action = index == 0, special = true)
+                setTextColor(if (index == 0) Color.WHITE else look.textColor)
+                scaleX = if (index == 0) 1.08f else 1f
+                scaleY = if (index == 0) 1.08f else 1f
+                translationY = if (index == 0) -dp(2).toFloat() else 0f
+                row.addView(this, LinearLayout.LayoutParams(itemWidth, -1).apply {
+                    marginStart = dp(2)
+                    marginEnd = dp(2)
+                })
+            }
         }
-        val width = itemWidth * variants.take(8).size + dp(12)
-        val pw = PopupWindow(row, width, height, true).apply {
-            isOutsideTouchable = true
+        val width = itemWidth * shown.size + dp(12)
+        val loc = IntArray(2)
+        val parentLoc = IntArray(2)
+        anchor.getLocationInWindow(loc)
+        keysBox.getLocationInWindow(parentLoc)
+        val xInParent = (loc[0] + anchor.width / 2f - width / 2f - parentLoc[0])
+            .coerceIn(dp(4).toFloat(), (keysBox.width - width - dp(4)).coerceAtLeast(dp(4)).toFloat())
+        val yInParent = (loc[1] - height - dp(5) - parentLoc[1]).toFloat().coerceAtLeast(dp(2).toFloat())
+
+        variantPopupChoices = shown
+        variantPopupViews = views
+        variantSelected = 0
+        variantLeft = xInParent
+        variantTop = yInParent
+        variantWidth = width.toFloat()
+        variantHeight = height.toFloat()
+
+        val pw = PopupWindow(row, width, height, false).apply {
+            // Touches remain with keysBox/TouchEngine so a held finger can scrub the options.
+            isTouchable = false
+            isOutsideTouchable = false
             isClippingEnabled = false
             elevation = dp(12).toFloat()
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         }
-        val loc = IntArray(2)
-        anchor.getLocationInWindow(loc)
-        val x = (loc[0] + anchor.width / 2 - width / 2).coerceAtLeast(dp(4))
-        pw.showAtLocation(anchor, Gravity.NO_GRAVITY, x, (loc[1] - height - dp(5)).coerceAtLeast(dp(4)))
+        pw.showAtLocation(
+            anchor,
+            Gravity.NO_GRAVITY,
+            parentLoc[0] + xInParent.toInt(),
+            parentLoc[1] + yInParent.toInt()
+        )
         popup = pw
+    }
+
+    private fun selectVariantAt(x: Float, y: Float) {
+        if (variantPopupChoices.isEmpty()) return
+        val inStrip = y >= variantTop - dp(10) && y <= variantTop + variantHeight + dp(10)
+        if (!inStrip) return
+        val raw = ((x - variantLeft - dp(6)) / dp(46)).toInt()
+        val index = raw.coerceIn(0, variantPopupChoices.lastIndex)
+        if (index == variantSelected) return
+        variantSelected = index
+        variantPopupViews.forEachIndexed { i, view ->
+            val selected = i == index
+            view.animate().cancel()
+            view.animate()
+                .scaleX(if (selected) 1.08f else 1f)
+                .scaleY(if (selected) 1.08f else 1f)
+                .translationY(if (selected) -dp(2).toFloat() else 0f)
+                .setDuration(75L)
+                .setInterpolator(OvershootInterpolator(1.15f))
+                .start()
+            view.background = factory.key(action = selected, special = true)
+            view.setTextColor(if (selected) Color.WHITE else look.textColor)
+        }
+    }
+
+    private fun commitSelectedVariant() {
+        val variant = variantPopupChoices.getOrNull(variantSelected)
+        if (variant != null) {
+            feedback(ClickSound.Kind.LETTER)
+            if (variantReplaces) currentInputConnection?.deleteSurroundingText(1, 0)
+            currentInputConnection?.commitText(variant, 1)
+            afterCommit()
+        }
+        dismissPopup()
     }
 
     private fun dismissPopup() {
         popup?.dismiss()
         popup = null
+        variantPopupChoices = emptyList()
+        variantPopupViews = emptyList()
+        variantSelected = -1
+        variantPopupLeftReset()
+    }
+
+    private fun variantPopupLeftReset() {
+        variantLeft = 0f
+        variantTop = 0f
+        variantWidth = 0f
+        variantHeight = 0f
+        variantReplaces = false
     }
 
     private fun soundFor(token: String): ClickSound.Kind = when (token) {

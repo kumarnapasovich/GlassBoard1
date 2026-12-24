@@ -164,10 +164,21 @@ class MainActivity : Activity() {
         card(dark, "Текст") { box ->
             box.addView(switchRow("Подсказки слов", Prefs.SUGGEST, dark))
             box.addView(switchRow("Автоисправление опечаток", Prefs.AUTOCORRECT, dark))
+            box.addView(switchRow("Умная пунктуация и парные скобки", Prefs.SMART_PUNCTUATION, dark))
+            box.addView(switchRow("История буфера обмена (до 20 записей)", Prefs.CLIPBOARD_HISTORY, dark))
+            box.addView(label("История хранится только на устройстве. Android помечает чувствительный текст, и GlassBoard его пропускает.", 12f, muted(dark)).apply {
+                setPadding(0, dp(2), 0, dp(6))
+            })
             box.addView(switchRow("Предпросмотр буквы", Prefs.POPUP, dark))
             box.addView(switchRow("Заглавная после точки", Prefs.AUTO_CAP, dark))
             box.addView(switchRow("Двойной пробел ставит точку", Prefs.DOUBLE_SPACE, dark))
             box.addView(seekRow("Долгое нажатие", Prefs.LONG_PRESS, 200, 700, " мс", dark))
+        }
+
+        card(dark, "Личный словарь") { box ->
+            box.addView(label("GlassBoard запоминает слова, которые ты часто используешь. Здесь их можно просмотреть и удалить.", 13f, muted(dark)))
+            box.addView(spacer())
+            personalDictionaryContent(box, dark)
         }
 
         card(dark, "Звук и отклик") { box ->
@@ -204,6 +215,54 @@ class MainActivity : Activity() {
                 setPadding(dp(8), dp(4), dp(8), 0)
             }
         )
+    }
+
+
+    /** Shows words learned locally for enabled languages, with one-tap removal. */
+    private fun personalDictionaryContent(box: LinearLayout, dark: Boolean) {
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val dictionaries = Layouts.enabled(Prefs.str(this, Prefs.LANGS))
+            .associate { it.code to (it to Dictionary(this, it.code, it.alphabet)) }
+
+        fun refresh() {
+            list.removeAllViews()
+            var count = 0
+            dictionaries.values.forEach { (language, dictionary) ->
+                val words = dictionary.learnedWords(60)
+                if (words.isEmpty()) return@forEach
+                list.addView(label(language.title, 14f, primary(dark), bold = true).apply {
+                    setPadding(0, dp(8), 0, dp(4))
+                })
+                words.forEach { word ->
+                    val row = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        addView(label(word, 15f, primary(dark)), LinearLayout.LayoutParams(0, dp(38), 1f))
+                        addView(TextView(this@MainActivity).apply {
+                            text = "Удалить"
+                            textSize = 12f
+                            gravity = Gravity.CENTER
+                            setTextColor(muted(dark))
+                            setPadding(dp(10), dp(6), dp(10), dp(6))
+                            setOnClickListener {
+                                dictionary.forget(word)
+                                refresh()
+                            }
+                        })
+                    }
+                    list.addView(row)
+                    count++
+                }
+            }
+            if (count == 0) {
+                list.addView(label("Пока нет сохранённых пользовательских слов.", 13f, muted(dark)).apply {
+                    setPadding(0, dp(8), 0, dp(4))
+                })
+            }
+        }
+
+        refresh()
+        box.addView(list)
     }
 
     // ---------- live preview ----------

@@ -95,8 +95,8 @@ object Layouts {
     }
 
     val SYMBOLS1 = listOf(
-        listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0"),
         listOf("@", "#", "$", "%", "&", "-", "+", "(", ")", "/"),
+        listOf("*", "_", ":", ";", "\"", "[", "]", "<", ">", "="),
         listOf("#+=", ".", ",", "?", "!", "'", "BACK")
     )
 
@@ -108,27 +108,29 @@ object Layouts {
 
     /** Extra characters revealed by holding punctuation keys. */
     val LONG_PRESS_ALT: Map<String, List<String>> = mapOf(
-        "." to listOf("…", "。"),
-        "," to listOf("؛", "、"),
-        "?" to listOf("¿"),
-        "!" to listOf("¡"),
-        "-" to listOf("—", "–", "_"),
-        "'" to listOf("’", "‘", "´"),
-        "\"" to listOf("“", "”", "„"),
-        "(" to listOf("[", "{"),
-        ")" to listOf("]", "}"),
-        "/" to listOf("\\", "|"),
-        "@" to listOf("©", "®", "™"),
-        "$" to listOf("€", "£", "¥", "₽"),
-        "#" to listOf("№"),
-        "%" to listOf("‰"),
-        "+" to listOf("±"),
-        "=" to listOf("≠", "≈"),
-        "<" to listOf("≤", "«"),
-        ">" to listOf("≥", "»"),
-        "^" to listOf("↑"),
-        "|" to listOf("¦"),
-        "€" to listOf("£", "¥", "₽")
+        "." to listOf("…", "•", "·", "。"),
+        "," to listOf("؛", "、", "，"),
+        "?" to listOf("¿", "⁇"),
+        "!" to listOf("¡", "‼"),
+        "-" to listOf("—", "–", "‑", "−", "_"),
+        "'" to listOf("’", "‘", "´", "ˈ"),
+        "\"" to listOf("“", "”", "„", "‟"),
+        "(" to listOf("[", "{", "〈", "《"),
+        ")" to listOf("]", "}", "〉", "》"),
+        "/" to listOf("\\", "|", "÷", "⁄"),
+        "@" to listOf("©", "®", "™", "℠"),
+        "$" to listOf("€", "£", "¥", "₽", "₹", "₩", "₺", "₴", "₫", "₦", "₱"),
+        "#" to listOf("№", "§"),
+        "%" to listOf("‰", "‱"),
+        "+" to listOf("±", "∓"),
+        "=" to listOf("≠", "≈", "≡", "≃"),
+        "<" to listOf("≤", "≪", "«"),
+        ">" to listOf("≥", "≫", "»"),
+        "^" to listOf("↑", "↓", "↔", "⇧"),
+        "|" to listOf("¦", "‖"),
+        "~" to listOf("≈", "∼", "˜"),
+        "`" to listOf("´", "ˋ"),
+        "€" to listOf("£", "¥", "₽", "₹", "₩", "₺", "₴")
     )
 
     /** Digit or symbol shown first when a letter is held down, as in Gboard. */
