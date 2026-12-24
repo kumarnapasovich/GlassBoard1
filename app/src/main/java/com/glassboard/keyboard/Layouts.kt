@@ -129,7 +129,7 @@ object Layouts {
         "^" to listOf("↑", "↓", "↔", "⇧"),
         "|" to listOf("¦", "‖"),
         "~" to listOf("≈", "∼", "˜"),
-        "\`" to listOf("´", "ˋ"),
+        "`" to listOf("´", "ˋ"),
         "€" to listOf("£", "¥", "₽", "₹", "₩", "₺", "₴")
     )
 
