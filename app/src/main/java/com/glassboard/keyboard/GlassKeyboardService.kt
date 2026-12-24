@@ -655,7 +655,20 @@ class GlassKeyboardService : InputMethodService() {
         afterCommit()
     }
 
+    private fun isPasswordField(): Boolean {
+        val inputType = currentInputEditorInfo?.inputType ?: return false
+        val inputClass = inputType and InputType.TYPE_MASK_CLASS
+        val variation = inputType and InputType.TYPE_MASK_VARIATION
+        return (inputClass == InputType.TYPE_CLASS_TEXT && variation in setOf(
+            InputType.TYPE_TEXT_VARIATION_PASSWORD,
+            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+            InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+        )) || (inputClass == InputType.TYPE_CLASS_NUMBER &&
+            variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD)
+    }
+
     private fun finishWord(ic: InputConnection?) {
+        if (isPasswordField()) return
         val word = currentWord()
         if (word.length < 2) return
         val previous = previousWord()
@@ -672,7 +685,7 @@ class GlassKeyboardService : InputMethodService() {
         ) {
             // Correction can be expensive for a large dictionary; never run it on the input thread.
             typingExecutor.execute {
-                val fixed = engine.correct(lower, previous)
+                val fixed = engine.correct(lower, previous, previousPrevious)
                 if (fixed != null) {
                     handler.post {
                         val active = currentInputConnection
@@ -689,7 +702,7 @@ class GlassKeyboardService : InputMethodService() {
                         }
                     }
                 } else {
-                    engine.learn(lower, previous)
+                    engine.learn(lower, previous, previousPrevious)
                 }
             }
             return
@@ -963,7 +976,7 @@ class GlassKeyboardService : InputMethodService() {
 
     private fun updateSuggestions() {
         val generation = ++suggestionGeneration
-        val enabled = Prefs.bool(this, Prefs.SUGGEST) && mode == Mode.LETTERS
+        val enabled = Prefs.bool(this, Prefs.SUGGEST) && mode == Mode.LETTERS && !isPasswordField()
         if (!enabled) {
             suggestions = emptyList()
             renderSuggestionViews()
