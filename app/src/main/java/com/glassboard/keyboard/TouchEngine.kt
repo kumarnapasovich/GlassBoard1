@@ -78,6 +78,7 @@ class TouchEngine(
         const val PRIOR_SMOOTH = 0.05
         const val REPEAT_DELAY = 450L
         const val REPEAT_STEP = 55L
+        const val WORD_REPEAT_STEP = 170L
         const val GLIDE_MIN = 3
     }
 
@@ -90,12 +91,21 @@ class TouchEngine(
         var longFired = false
         var spaceMoved = false
         var committedLetter = false
+        var repeatCount = 0
         val path = StringBuilder()
         val longRun = Runnable { fireLong(this) }
         val repeatRun = object : Runnable {
             override fun run() {
-                sink.commit("BACK")
-                handler.postDelayed(this, REPEAT_STEP)
+                repeatCount++
+                if (repeatCount <= 7) {
+                    // Keep the familiar rapid character-by-character deletion first.
+                    sink.commit("BACK")
+                    handler.postDelayed(this, REPEAT_STEP)
+                } else {
+                    // After a deliberate hold, accelerate through complete words.
+                    sink.commit("BACK_WORD")
+                    handler.postDelayed(this, WORD_REPEAT_STEP)
+                }
             }
         }
     }
