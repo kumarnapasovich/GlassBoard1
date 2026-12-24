@@ -74,6 +74,10 @@ class Look(ctx: Context) {
     fun dp(v: Int): Int = (v * density).toInt()
     fun dpF(v: Int): Float = v * density
 
+    /** Live lens: adaptive mode, the switch on and Android 13 or newer. */
+    val liveGlass = Prefs.bool(ctx, Prefs.LIVE_GLASS) && Prefs.bool(ctx, Prefs.ADAPTIVE) &&
+        android.os.Build.VERSION.SDK_INT >= 33
+
     /** Edge glow colour: the colour of the app behind the keys when adaptive, otherwise the accent. */
     val edgeColor: Int = run {
         val sampledTint = ScreenProbe.tint
@@ -125,6 +129,15 @@ class Look(ctx: Context) {
 class KeyFactory(val look: Look) {
 
     fun panel(): Drawable {
+        if (look.liveGlass) {
+            ScreenProbe.snapshot?.let { snap ->
+                try {
+                    return LiveGlassDrawable(look, snap)
+                } catch (_: Exception) {
+                    // Shader failed to compile: fall back to the plain panel.
+                }
+            }
+        }
         val r = look.dpF(28)
         val radii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
         val glass = GradientDrawable(

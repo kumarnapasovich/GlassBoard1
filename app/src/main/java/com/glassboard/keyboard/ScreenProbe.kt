@@ -20,6 +20,8 @@ object ScreenProbe {
     @Volatile var luminance = -1.0
     /** Average colour of the strip above the keys: used as the glow on the panel edge. */
     @Volatile var tint = 0
+    /** Screen area from the top of the keyboard down, scaled to half size, for the live glass lens. */
+    @Volatile var snapshot: android.graphics.Bitmap? = null
 
     /** Hysteresis: the theme only flips when the brightness clearly crosses the other threshold. */
     fun update(lum: Double) {
@@ -76,6 +78,7 @@ class ScreenProbeService : AccessibilityService() {
                     hw.recycle()
                     if (soft != null) {
                         ScreenProbe.update(sample(soft, top))
+                        ScreenProbe.snapshot = snapshotOf(soft, top)
                         soft.recycle()
                     }
                 } finally {
@@ -85,6 +88,12 @@ class ScreenProbeService : AccessibilityService() {
 
             override fun onFailure(errorCode: Int) = Unit
         })
+    }
+
+    private fun snapshotOf(bmp: Bitmap, top: Int): Bitmap? {
+        val y = top.coerceIn(1, bmp.height - 1)
+        val crop = Bitmap.createBitmap(bmp, 0, y, bmp.width, bmp.height - y)
+        return Bitmap.createScaledBitmap(crop, maxOf(1, crop.width / 2), maxOf(1, crop.height / 2), true)
     }
 
     /** Average brightness of the strip just above the keyboard. */

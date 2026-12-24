@@ -90,7 +90,7 @@ class GlassKeyboardService : InputMethodService() {
         override fun run() {
             if (Prefs.bool(this@GlassKeyboardService, Prefs.ADAPTIVE) && ::keysBox.isInitialized) {
                 val loc = IntArray(2)
-                keysBox.getLocationOnScreen(loc)
+                root.getLocationOnScreen(loc)
                 ScreenProbe.sampleTop = loc[1]
                 val sampled = ScreenProbe.dark
                 if (sampled != null && sampled != lookDark) {
