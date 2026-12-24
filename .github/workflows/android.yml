@@ -1,5 +1,5 @@
 name: Build GlassBoard APK
-# 0.20.0 Smart Features: clipboard, smart punctuation and multilingual typing; symbol row cleanup
+# 0.20.0 Smart Features: phrase prediction, personal dictionary and correction undo; symbol row cleanup
 
 on:
   workflow_dispatch:
