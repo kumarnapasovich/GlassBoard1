@@ -201,6 +201,8 @@ class GlassKeyboardService : InputMethodService() {
             try { clipboardManager?.addPrimaryClipChangedListener(clipboardWatcher) } catch (_: Exception) { }
         }
         mode = Mode.LETTERS
+        lastCorrection = null
+        renderUndoView()
         capsLock = false
         accentChoices = null
         skinChoices = null
@@ -214,6 +216,8 @@ class GlassKeyboardService : InputMethodService() {
 
     override fun onFinishInputView(finishingInput: Boolean) {
         suggestionGeneration++
+        lastCorrection = null
+        renderUndoView()
         handler.removeCallbacksAndMessages(null)
         touchEngine.cancelAll()
         ScreenProbe.active = false
@@ -910,6 +914,7 @@ class GlassKeyboardService : InputMethodService() {
 
     /** Deletes the word before the cursor, including adjacent whitespace. */
     private fun deleteWord() {
+        clearCorrectionUndo()
         if (mode == Mode.SEARCH) {
             emojiQuery = emojiQuery.trimEnd().substringBeforeLast(' ', "")
             fillSearch()
@@ -969,10 +974,15 @@ class GlassKeyboardService : InputMethodService() {
         val typed = currentWord()
         val previous = previousWord()
         val cyrillic = typed.any { it in 'а'..'я' || it in "іїєґ" }
+        val contextCyrillic = previous.any { it in 'а'..'я' || it in "іїєґ" }
         val matching = enabledLangs.filter { language ->
-            if (typed.isEmpty()) true
-            else if (cyrillic) language.code in setOf("ru", "uk")
-            else language.code !in setOf("ru", "uk")
+            if (typed.isNotEmpty()) {
+                if (cyrillic) language.code in setOf("ru", "uk") else language.code !in setOf("ru", "uk")
+            } else if (previous.isNotEmpty()) {
+                if (contextCyrillic) language.code in setOf("ru", "uk") else language.code !in setOf("ru", "uk")
+            } else {
+                language.code == currentLang.code
+            }
         }.sortedBy { if (it.code == currentLang.code) 0 else 1 }
         val engines = matching.map { typingEngine(it) }
         val previousPrevious = previousPreviousWord()
