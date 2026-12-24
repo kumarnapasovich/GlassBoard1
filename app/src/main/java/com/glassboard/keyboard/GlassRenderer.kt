@@ -10,6 +10,7 @@ import android.graphics.drawable.LayerDrawable
  *
  * The panel is always drawable: native window blur is an optional enhancement,
  * never a prerequisite for the glass surface or keyboard readability.
+ * This first stable pass intentionally avoids screenshot-backed shaders and frame-loop animators.
  */
 object GlassRenderer {
     fun panel(look: Look): Drawable {
