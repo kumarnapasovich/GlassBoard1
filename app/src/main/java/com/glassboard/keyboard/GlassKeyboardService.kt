@@ -560,7 +560,7 @@ class GlassKeyboardService : InputMethodService() {
         val variants = (listOfNotNull(Layouts.ALT[token]) +
             (currentLang.accents[token] ?: emptyList()) +
             (Layouts.LONG_PRESS_ALT[token] ?: emptyList())).distinct()
-        if (variants.isEmpty()) return
+        if (variants.isEmpty()) { longFired = false; return }
         feedback(ClickSound.Kind.LETTER)
         val choices = if (shifted || capsLock) variants.map { it.uppercase() } else variants
         downView?.let { showVariantsPopup(it, choices) }
