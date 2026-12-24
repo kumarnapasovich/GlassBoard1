@@ -57,6 +57,448 @@ object Emoji {
 
     private val FLAGS = FLAG_CODES.map { flag(it) } + c(0x1F3C1, 0x1F6A9, 0x1F38C, 0x1F3F4)
 
+    /** Keywords for search, one emoji per line: the emoji, then its words in Russian and English. */
+    private val RAW = """
+😀 улыбка смайл smile face happy
+😃 радость smile happy
+😄 радость smile happy
+😁 улыбка grin
+😂 смех ржу lol laugh joy
+🤣 ржу rofl смех
+😊 улыбка smile blush
+😇 ангел angel
+🙂 улыбка smile
+🙃 перевернутый upside
+😉 подмигивание wink
+😍 любовь heart eyes love
+🥰 любовь love hearts
+😘 поцелуй kiss
+😋 вкусно yum tasty
+😛 язык tongue
+😜 подмигивание tongue wink
+🤪 безумный crazy
+😎 крутой cool sunglasses
+🤓 ботан nerd geek
+🧐 монокль monocle
+🤔 думать think hmm
+🤨 подозрение suspicious
+😐 нейтрально neutral
+😶 молчу silent
+🙄 закатывать eyes roll
+😏 ухмылка smirk
+😒 скука unamused
+😞 грусть sad disappointed
+😔 грусть pensive sad
+😟 беспокойство worried
+😕 растерян confused
+🙁 грусть frown
+😫 устал tired
+😩 устал weary
+🥱 зевота yawn
+😤 злость triumph
+😠 злость angry
+😡 злость rage angry
+🤬 ругань swear curse
+😭 плачу cry sob
+😢 слеза cry tear
+😰 страх anxious sweat
+😨 страх fear scared
+😱 шок scream fear
+😳 смущение flushed
+🥺 умоляю pleading
+😴 сплю sleep zzz
+😷 маска mask sick
+🤒 температура sick thermometer
+🤕 травма injured bandage
+🤢 тошнит nausea sick
+🤮 рвота vomit
+🤧 чихаю sneeze
+🥵 жарко hot
+🥶 холодно cold
+🥴 пьян woozy drunk
+😵 головокружение dizzy
+🤯 взрыв mind blown
+🤠 ковбой cowboy
+🥳 праздник party celebrate
+😈 дьявол devil
+👿 злой devil angry
+💀 череп skull dead
+☠️ череп skull
+💩 какашка poop
+🤡 клоун clown
+👻 призрак ghost
+👽 инопланетянин alien
+👾 монстр alien game
+🤖 робот robot
+😺 кот cat smile
+😹 кот cat joy
+😻 кот cat love
+🙈 обезьяна see no evil monkey
+🙉 обезьяна hear no evil
+🙊 обезьяна speak no evil
+💋 поцелуй kiss lips
+💌 письмо love letter
+💘 сердце стрела arrow heart
+💝 сердце подарок gift heart
+💖 сердце sparkling
+💓 сердце beating
+💕 сердца два two hearts
+💔 разбитое сердце broken heart
+❤️ сердце любовь red heart love
+🧡 оранжевое сердце orange heart
+💛 желтое сердце yellow heart
+💚 зеленое сердце green heart
+💙 синее сердце blue heart
+💜 фиолетовое сердце purple heart
+🖤 черное сердце black heart
+🤍 белое сердце white heart
+🤎 коричневое сердце brown heart
+💯 сто 100 score
+💢 злость anger
+💥 взрыв boom collision
+💫 звезда dizzy star
+💦 капли sweat drops
+💨 ветер dash
+💬 сообщение speech chat
+💭 мысль thought
+💤 сон zzz sleep
+🐶 собака dog puppy
+🐱 кот cat
+🐭 мышь mouse
+🐹 хомяк hamster
+🐰 заяц rabbit bunny
+🦊 лиса fox
+🐻 медведь bear
+🐼 панда panda
+🐨 коала koala
+🐯 тигр tiger
+🦁 лев lion
+🐮 корова cow
+🐷 свинья pig
+🐸 лягушка frog
+🐵 обезьяна monkey
+🐔 курица chicken
+🐧 пингвин penguin
+🐦 птица bird
+🐤 цыпленок chick
+🦆 утка duck
+🦅 орел eagle
+🦉 сова owl
+🦇 летучая мышь bat
+🐺 волк wolf
+🐗 кабан boar
+🐴 лошадь horse
+🦄 единорог unicorn
+🐝 пчела bee
+🐛 гусеница caterpillar
+🦋 бабочка butterfly
+🐌 улитка snail
+🐞 божья коровка ladybug
+🐜 муравей ant
+🐢 черепаха turtle
+🐍 змея snake
+🦎 ящерица lizard
+🐙 осьминог octopus
+🦑 кальмар squid
+🦐 креветка shrimp
+🐟 рыба fish
+🐬 дельфин dolphin
+🐳 кит whale
+🦈 акула shark
+🐊 крокодил crocodile
+🐘 слон elephant
+🦒 жираф giraffe
+🦘 кенгуру kangaroo
+🦩 фламинго flamingo
+🦜 попугай parrot
+🐇 кролик rabbit
+🦔 ёж hedgehog
+🐾 лапы paw
+🦀 краб crab
+🦖 динозавр dinosaur t-rex
+🍏 яблоко apple
+🍎 яблоко apple red
+🍐 груша pear
+🍊 апельсин orange мандарин
+🍋 лимон lemon
+🍌 банан banana
+🍉 арбуз watermelon
+🍇 виноград grapes
+🍓 клубника strawberry
+🍒 вишня cherry
+🍑 персик peach
+🥭 манго mango
+🍍 ананас pineapple
+🥥 кокос coconut
+🥝 киви kiwi
+🍅 помидор tomato
+🍆 баклажан eggplant
+🥑 авокадо avocado
+🥦 брокколи broccoli
+🥕 морковь carrot
+🌽 кукуруза corn
+🌶️ перец chili pepper
+🥔 картофель potato
+🍞 хлеб bread
+🥐 круассан croissant
+🥖 багет baguette
+🧀 сыр cheese
+🥚 яйцо egg
+🍳 яичница cooking egg
+🥞 блины pancakes
+🥓 бекон bacon
+🍔 бургер burger
+🍟 картошка фри fries
+🍕 пицца pizza
+🌭 хот-дог hotdog
+🥪 сэндвич sandwich
+🌮 тако taco
+🌯 буррито burrito
+🥗 салат salad
+🍝 паста spaghetti
+🍜 лапша noodles
+🍲 суп soup
+🍣 суши sushi
+🍤 креветка tempura
+🍙 рисовый шарик rice
+🍚 рис rice
+🍦 мороженое ice cream
+🍩 пончик donut
+🍪 печенье cookie
+🎂 торт cake birthday
+🍰 пирожное cake
+🧁 капкейк cupcake
+🍫 шоколад chocolate
+🍬 конфета candy
+🍭 леденец lollipop
+🍯 мед honey
+☕ кофе coffee
+🍵 чай tea
+🍺 пиво beer
+🍻 пиво cheers
+🥂 шампанское champagne
+🍷 вино wine
+🍸 коктейль cocktail
+🍹 коктейль drink
+🥤 стакан soda drink
+⚽ футбол football soccer
+🏀 баскетбол basketball
+🏈 американский футбол football
+⚾ бейсбол baseball
+🎾 теннис tennis
+🏐 волейбол volleyball
+🏓 пинг-понг table tennis
+🏸 бадминтон badminton
+🥊 бокс boxing
+🎯 мишень target dart
+🎮 игра game controller
+🎲 кости dice game
+🧩 пазл puzzle
+🏆 кубок trophy winner
+🥇 золото gold medal
+🥈 серебро silver medal
+🥉 бронза bronze medal
+🎫 билет ticket
+🎪 цирк circus
+🎭 театр theater drama
+🎨 палитра art paint
+🎬 кино clapper movie film
+🎤 микрофон microphone sing караоке
+🎧 наушники headphones music
+🎼 ноты music score
+🎹 пианино piano keyboard
+🥁 барабан drum
+🎷 саксофон sax
+🎺 труба trumpet
+🎸 гитара guitar
+🎻 скрипка violin
+🎵 нота music note
+🎶 ноты music notes
+🎰 казино slot machine
+🎁 подарок gift present
+🎈 шарик balloon
+🎉 праздник party tada
+🎊 конфетти confetti
+🎀 бант ribbon
+🎄 елка christmas tree новый год
+🎃 тыква pumpkin halloween
+🎆 фейерверк fireworks
+🎇 бенгальский огонь sparkler
+🧨 петарда firecracker
+✨ искры sparkles magic
+🚗 машина car
+🚕 такси taxi
+🚙 джип suv
+🚌 автобус bus
+🚓 полиция police
+🚑 скорая ambulance
+🚒 пожарная fire truck
+🚚 грузовик truck
+🚲 велосипед bicycle
+🛴 самокат scooter
+🚨 мигалка siren
+🚄 поезд train
+✈️ самолет airplane
+🚀 ракета rocket космос
+🛸 нло ufo
+🚁 вертолет helicopter
+⛵ парусник sailboat
+🚢 корабль ship
+🗽 статуя liberty
+🗼 башня tower
+🏰 замок castle
+🏠 дом house home
+🏢 офис office
+🏫 школа school
+⛪ церковь church
+⛰️ гора mountain
+🌋 вулкан volcano
+⛺ палатка tent camping
+🌍 земля earth world
+🌎 земля earth
+🌕 луна moon
+🌞 солнце sun
+🌈 радуга rainbow
+☀️ солнце sun
+⭐ звезда star
+🌟 звезда star glow
+🔥 огонь fire hot
+💡 лампочка idea light
+📱 телефон phone смартфон
+💻 ноутбук laptop
+📷 камера camera
+📸 фото photo
+📺 телевизор tv
+📻 радио radio
+⏰ будильник alarm clock
+⌛ песочные часы hourglass
+🔋 батарея battery
+🔌 провод plug
+💸 деньги money flying
+💵 доллар money dollar
+💰 мешок денег money bag
+💳 карта card credit
+💎 алмаз diamond
+🔧 ключ wrench tool
+🔨 молоток hammer
+💣 бомба bomb
+🔪 нож knife
+🔮 шар crystal ball
+💊 таблетка pill
+💉 шприц syringe
+🧬 днк dna
+🧪 колба test tube
+🧹 метла broom
+🚽 туалет toilet
+🚿 душ shower
+🔑 ключ key
+🚪 дверь door
+🛏️ кровать bed
+🛒 корзина cart
+✉️ письмо email envelope
+📩 письмо email
+📦 коробка package box
+📝 записка memo note
+📄 документ page
+📊 график chart
+📈 рост chart up
+📉 падение chart down
+📁 папка folder
+📅 календарь calendar
+🔒 замок lock
+🔓 замок unlock
+🔐 замок key
+📌 кнопка pin
+📍 метка location pin
+✂️ ножницы scissors
+📚 книги books
+📖 книга book
+🔍 поиск search лупа
+🔎 поиск search
+🔔 колокольчик bell
+🔕 без звука mute
+📢 громкоговоритель loudspeaker
+✅ галочка check yes
+❌ крестик cross no
+❓ вопрос question
+❗ восклицание exclamation
+⚠️ предупреждение warning
+🚫 запрет forbidden
+👍 палец вверх thumbs up like ок
+👎 палец вниз thumbs down
+👏 аплодисменты clap
+🙏 молитва pray thanks please спасибо
+👌 окей ok
+✌️ мир victory peace
+🤝 рукопожатие handshake
+💪 сила muscle flex
+👀 глаза eyes
+🙌 ура raised hands
+👋 привет wave hello пока
+🤙 звони call me
+🤞 удачи crossed fingers luck
+🤟 любовь love you
+✋ ладонь hand stop
+🖐️ рука hand
+👊 кулак fist punch
+✊ кулак fist
+🤘 рок rock
+👆 палец up
+👇 палец down
+👈 палец left
+👉 палец right
+🫶 сердце руки heart hands
+🙋 рука вопрос raise hand
+💅 маникюр nail polish
+🤳 селфи selfie
+🧠 мозг brain
+👶 ребенок baby
+🧑 человек person
+👨 мужчина man
+👩 женщина woman
+👴 старик grandpa
+👵 бабушка grandma
+🧔 борода beard
+👑 корона crown king
+🎓 выпуск graduation
+💼 портфель briefcase работа
+🧳 чемодан luggage travel
+🌹 роза rose flower
+🌸 цветок blossom flower
+🌻 подсолнух sunflower
+🌲 ель tree
+🌳 дерево tree
+🍀 клевер clover luck
+🌱 росток seedling plant
+🍄 гриб mushroom
+🌊 волна wave sea
+🌧️ дождь rain
+❄️ снег snow
+⚡ молния lightning
+🌙 луна moon night
+✔️ галочка check
+""".trimIndent()
+
+    private val ENTRIES: List<Pair<String, List<String>>> = RAW.lines()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .mapNotNull { line ->
+            val parts = line.split(" ").filter { it.isNotEmpty() }
+            if (parts.size < 2) null else parts[0] to parts.drop(1).map { it.lowercase() }
+        }
+
+    /** Emoji whose keywords start with [query] (any word), in table order. */
+    fun search(query: String): List<String> {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) return emptyList()
+        return ENTRIES.asSequence()
+            .filter { (_, words) -> words.any { it.startsWith(q) } }
+            .map { it.first }
+            .distinct()
+            .take(160)
+            .toList()
+    }
+
     /** Skin tone variants (light to dark) for emoji that have a tone, or null. */
     fun toneVariants(e: String): List<String>? {
         if (e.codePointCount(0, e.length) != 1) return null

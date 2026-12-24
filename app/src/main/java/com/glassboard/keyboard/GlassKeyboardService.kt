@@ -26,7 +26,7 @@ import kotlin.math.abs
 
 class GlassKeyboardService : InputMethodService() {
 
-    private enum class Mode { LETTERS, SYMBOLS, MORE_SYMBOLS, EMOJI }
+    private enum class Mode { LETTERS, SYMBOLS, MORE_SYMBOLS, EMOJI, SEARCH }
 
     private lateinit var root: LinearLayout
     private lateinit var suggestBar: LinearLayout
@@ -64,6 +64,8 @@ class GlassKeyboardService : InputMethodService() {
     private var longFired = false
     private val glidePath = StringBuilder()
     private var skinChoices: List<String>? = null
+    private var emojiQuery = ""
+    private var searchBox: LinearLayout? = null
 
     private val currentLang: Layouts.Lang
         get() = enabledLangs[lang.coerceIn(0, enabledLangs.size - 1)]
@@ -192,8 +194,9 @@ class GlassKeyboardService : InputMethodService() {
             keysBox.addView(emojiPanel(), LinearLayout.LayoutParams(-1, dp(look.keyHeight * 4)))
         } else {
             accentChoices?.let { keysBox.addView(accentRow(it)) }
+            if (mode == Mode.SEARCH) addSearchPanel()
             val rows = when (mode) {
-                Mode.LETTERS -> currentLang.rows
+                Mode.LETTERS, Mode.SEARCH -> currentLang.rows
                 Mode.SYMBOLS -> Layouts.SYMBOLS1
                 else -> Layouts.SYMBOLS2
             }
@@ -266,7 +269,7 @@ class GlassKeyboardService : InputMethodService() {
             typeface = Typeface.create("sans-serif", Typeface.NORMAL)
             text = if (icon != null) "" else labelFor(k)
             background = factory.key(action, special)
-            if (icon != null) setCompoundDrawablesWithIntrinsicBounds(icon, null, null, null)
+            if (icon != null) setCompoundDrawablesWithIntrinsicBounds(null, icon, null, null)
         }
     }
 
@@ -464,6 +467,30 @@ class GlassKeyboardService : InputMethodService() {
 
     private fun onKey(k: String) {
         dismissPopup()
+        if (mode == Mode.SEARCH) {
+            when {
+                k == "SPACE" -> {
+                    emojiQuery += " "
+                    fillSearch()
+                    return
+                }
+                k == "ENTER" -> {
+                    mode = Mode.EMOJI
+                    render(animated = true)
+                    return
+                }
+                k.length == 1 -> {
+                    emojiQuery += k
+                    if (shifted) {
+                        shifted = false
+                        render()
+                    } else {
+                        fillSearch()
+                    }
+                    return
+                }
+            }
+        }
         val ic = currentInputConnection
         when (k) {
             "SHIFT" -> {
@@ -491,7 +518,7 @@ class GlassKeyboardService : InputMethodService() {
                 render(animated = true)
             }
             "ABC" -> {
-                mode = Mode.LETTERS
+                mode = if (mode == Mode.SEARCH) Mode.EMOJI else Mode.LETTERS
                 render(animated = true)
             }
             "EMOJI" -> {
@@ -601,6 +628,11 @@ class GlassKeyboardService : InputMethodService() {
     }
 
     private fun deleteOne() {
+        if (mode == Mode.SEARCH) {
+            emojiQuery = emojiQuery.dropLast(1)
+            fillSearch()
+            return
+        }
         currentInputConnection?.deleteSurroundingTextInCodePoints(1, 0)
         updateSuggestions()
     }
@@ -671,6 +703,16 @@ class GlassKeyboardService : InputMethodService() {
             mode = Mode.LETTERS
             render(animated = true)
         }, LinearLayout.LayoutParams(0, dp(38), 1.6f))
+        tabs.addView(TextView(this).apply {
+            text = "🔍"
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setOnClickListener {
+                mode = Mode.SEARCH
+                emojiQuery = ""
+                render(animated = true)
+            }
+        }, LinearLayout.LayoutParams(0, dp(38), 1f))
         cats.forEachIndexed { i, cat ->
             tabs.addView(TextView(this).apply {
                 text = cat.first
@@ -738,6 +780,54 @@ class GlassKeyboardService : InputMethodService() {
                 ScrollView(this@GlassKeyboardService).apply { addView(grid) },
                 LinearLayout.LayoutParams(-1, dp(look.keyHeight * 4 - 38))
             )
+        }
+    }
+
+    /** Search panel: results sit above the letter keys; typed letters go to the query. */
+    private fun addSearchPanel() {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        searchBox = box
+        keysBox.addView(
+            ScrollView(this).apply { addView(box) },
+            LinearLayout.LayoutParams(-1, dp(look.keyHeight * 2))
+        )
+        fillSearch()
+    }
+
+    private fun fillSearch() {
+        val box = searchBox ?: return
+        box.removeAllViews()
+        box.addView(TextView(this).apply {
+            text = if (emojiQuery.isEmpty()) "Поиск эмодзи: напишите слово" else "🔍 $emojiQuery"
+            textSize = 14f
+            setTextColor(look.textColor)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, dp(4))
+        })
+        if (emojiQuery.isEmpty()) return
+        val found = Emoji.search(emojiQuery)
+        if (found.isEmpty()) {
+            box.addView(TextView(this).apply {
+                text = "Ничего не найдено"
+                setTextColor(look.textColor)
+                gravity = Gravity.CENTER
+            })
+            return
+        }
+        found.chunked(8).forEach { chunk ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            chunk.forEach { e ->
+                row.addView(TextView(this).apply {
+                    text = e
+                    textSize = 24f
+                    gravity = Gravity.CENTER
+                    setOnClickListener { insertEmoji(e) }
+                }, LinearLayout.LayoutParams(0, dp(look.keyHeight), 1f))
+            }
+            repeat(8 - chunk.size) {
+                row.addView(View(this), LinearLayout.LayoutParams(0, dp(look.keyHeight), 1f))
+            }
+            box.addView(row)
         }
     }
 
