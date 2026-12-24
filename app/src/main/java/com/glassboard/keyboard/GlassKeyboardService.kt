@@ -24,6 +24,7 @@ import android.widget.LinearLayout
 import android.widget.PopupWindow
 import android.widget.ScrollView
 import android.widget.TextView
+import java.util.concurrent.Executors
 import kotlin.math.abs
 
 class GlassKeyboardService : InputMethodService() {
@@ -40,6 +41,10 @@ class GlassKeyboardService : InputMethodService() {
     private var suggestions: List<String> = emptyList()
 
     private val handler = Handler(Looper.getMainLooper())
+    private val typingExecutor = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "GlassBoard-Typing").apply { isDaemon = true }
+    }
+    private var suggestionGeneration = 0
     private val dictionaries = HashMap<String, Dictionary>()
     private val typingEngines = HashMap<String, TypingEngine>()
     private var click: ClickSound? = null
@@ -172,6 +177,7 @@ class GlassKeyboardService : InputMethodService() {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        suggestionGeneration++
         handler.removeCallbacksAndMessages(null)
         touchEngine.cancelAll()
         ScreenProbe.active = false
@@ -180,6 +186,8 @@ class GlassKeyboardService : InputMethodService() {
     }
 
     override fun onDestroy() {
+        suggestionGeneration++
+        typingExecutor.shutdownNow()
         click?.release()
         click = null
         super.onDestroy()
@@ -412,8 +420,12 @@ class GlassKeyboardService : InputMethodService() {
         }
 
         override fun commit(token: String) {
-            // Backspace is an action, not text: delete one character (repeat is driven by TouchEngine).
-            if (token == "BACK") deleteOne() else onKey(token)
+            // Backspace is an action, not text. TouchEngine escalates to whole words on a long hold.
+            when (token) {
+                "BACK" -> deleteOne()
+                "BACK_WORD" -> deleteWord()
+                else -> onKey(token)
+            }
         }
 
         override fun preview(key: TouchEngine.Key) {
@@ -603,14 +615,28 @@ class GlassKeyboardService : InputMethodService() {
             !protectedCapitalization &&
             !dict.contains(lower)
         ) {
-            val fixed = engine.correct(lower, previous)
-            if (fixed != null) {
-                val out = if (word[0].isUpperCase()) fixed.replaceFirstChar { it.uppercase() } else fixed
-                ic?.deleteSurroundingText(word.length, 0)
-                ic?.commitText(out, 1)
-                engine.learn(fixed, previous)
-                return
+            ) {
+            // Correction can be expensive for a large dictionary; never run it on the input thread.
+            typingExecutor.execute {
+                val fixed = engine.correct(lower, previous)
+                if (fixed != null) {
+                    handler.post {
+                        val active = currentInputConnection
+                        val before = active?.getTextBeforeCursor(word.length + 1, 0)?.toString()
+                        // Apply only if the same word is still immediately before the cursor.
+                        if (active != null && active === ic && before == "$word ") {
+                            val out = if (word[0].isUpperCase()) fixed.replaceFirstChar { it.uppercase() } else fixed
+                            active.deleteSurroundingText(word.length + 1, 0)
+                            active.commitText("$out ", 1)
+                            engine.learn(fixed, previous)
+                            updateSuggestions()
+                        }
+                    }
+                } else {
+                    engine.learn(lower, previous)
+                }
             }
+            return
         }
         engine.learn(lower, previous)
     }
@@ -675,6 +701,28 @@ class GlassKeyboardService : InputMethodService() {
         updateSuggestions()
     }
 
+    /** Deletes the word before the cursor, including adjacent whitespace. */
+    private fun deleteWord() {
+        if (mode == Mode.SEARCH) {
+            emojiQuery = emojiQuery.dropLastWhile { it.isWhitespace() }.substringBeforeLast(' ', emojiQuery).trimEnd()
+            fillSearch()
+            return
+        }
+        val ic = currentInputConnection ?: return
+        val before = ic.getTextBeforeCursor(160, 0)?.toString().orEmpty()
+        val trimmed = before.trimEnd()
+        val match = Regex("[\\p{L}\\p{N}_]+$").find(trimmed)
+        if (match == null) {
+            ic.deleteSurroundingTextInCodePoints(1, 0)
+        } else {
+            val trailingWhitespace = before.length - trimmed.length
+            val precedingWhitespace = trimmed.dropLast(match.value.length).takeLastWhile { it.isWhitespace() }.length
+            val count = match.value.length + trailingWhitespace + precedingWhitespace
+            ic.deleteSurroundingText(count, 0)
+        }
+        updateSuggestions()
+    }
+
     /** The letters right before the cursor. */
     private fun currentWord(): String {
         val before = currentInputConnection?.getTextBeforeCursor(40, 0)?.toString() ?: return ""
@@ -693,16 +741,36 @@ class GlassKeyboardService : InputMethodService() {
     }
 
     private fun updateSuggestions() {
+        val generation = ++suggestionGeneration
         val enabled = Prefs.bool(this, Prefs.SUGGEST) && mode == Mode.LETTERS
-        suggestions = if (!enabled) {
-            emptyList()
-        } else {
-            val typed = currentWord()
-            val ranked = typingEngine().suggest(typed, previousWord(), 3)
-            if (typed.isEmpty()) ranked else {
+        if (!enabled) {
+            suggestions = emptyList()
+            renderSuggestionViews()
+            return
+        }
+
+        // Read editor state on the IME thread, then rank candidates off-thread.
+        val typed = currentWord()
+        val previous = previousWord()
+        val engine = typingEngine()
+        suggestions = if (typed.isEmpty()) emptyList() else listOf(typed)
+        renderSuggestionViews()
+
+        typingExecutor.execute {
+            if (generation != suggestionGeneration) return@execute
+            val ranked = engine.suggest(typed, previous, 3)
+            val result = if (typed.isEmpty()) ranked else {
                 (listOf(typed) + ranked.filterNot { it.equals(typed, ignoreCase = true) }).take(3)
             }
+            handler.post {
+                if (generation != suggestionGeneration || !::suggestBar.isInitialized) return@post
+                suggestions = result
+                renderSuggestionViews()
+            }
         }
+    }
+
+    private fun renderSuggestionViews() {
         suggestViews.forEachIndexed { i, tv ->
             tv.text = suggestions.getOrNull(i) ?: ""
             tv.setTextColor(look.textColor)
