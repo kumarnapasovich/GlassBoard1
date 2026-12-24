@@ -1,6 +1,7 @@
 package com.glassboard.keyboard
 
 import android.content.ClipboardManager
+import android.content.ClipDescription
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
@@ -32,7 +33,7 @@ import kotlin.math.abs
 
 class GlassKeyboardService : InputMethodService() {
 
-    private enum class Mode { LETTERS, SYMBOLS, MORE_SYMBOLS, EMOJI, SEARCH }
+    private enum class Mode { LETTERS, SYMBOLS, MORE_SYMBOLS, EMOJI, SEARCH, CLIPBOARD }
 
     private lateinit var root: LinearLayout
     private lateinit var suggestBar: LinearLayout
@@ -50,6 +51,9 @@ class GlassKeyboardService : InputMethodService() {
     @Volatile private var suggestionGeneration = 0
     private val dictionaries = HashMap<String, Dictionary>()
     private val typingEngines = HashMap<String, TypingEngine>()
+    private val clipboardHistory by lazy { ClipboardHistory(this) }
+    private val clipboardManager by lazy { getSystemService(ClipboardManager::class.java) }
+    private val clipboardWatcher = ClipboardManager.OnPrimaryClipChangedListener { captureClipboard() }
     private var click: ClickSound? = null
 
     private var enabledLangs: List<Layouts.Lang> = listOf(Layouts.ALL.getValue("en"))
@@ -81,14 +85,21 @@ class GlassKeyboardService : InputMethodService() {
     private val currentLang: Layouts.Lang
         get() = enabledLangs[lang.coerceIn(0, enabledLangs.size - 1)]
 
-    private fun dictionary(): Dictionary {
-        val l = currentLang
-        return dictionaries.getOrPut(l.code) { Dictionary(this, l.code, l.alphabet) }
-    }
+    private fun dictionary(language: Layouts.Lang = currentLang): Dictionary =
+        dictionaries.getOrPut(language.code) { Dictionary(this, language.code, language.alphabet) }
 
-    private fun typingEngine(): TypingEngine {
-        val l = currentLang
-        return typingEngines.getOrPut(l.code) { TypingEngine(this, dictionary(), l.code) }
+    private fun typingEngine(language: Layouts.Lang = currentLang): TypingEngine =
+        typingEngines.getOrPut(language.code) { TypingEngine(this, dictionary(language), language.code) }
+
+    private fun languageForWord(word: String): Layouts.Lang {
+        val lower = word.lowercase()
+        val cyrillic = lower.any { it in 'а'..'я' || it in "іїєґ" }
+        if (cyrillic) {
+            val code = if (lower.any { it in "іїєґ" }) "uk" else "ru"
+            return enabledLangs.firstOrNull { it.code == code } ?: Layouts.ALL.getValue(code)
+        }
+        return enabledLangs.firstOrNull { it.code !in setOf("ru", "uk") }
+            ?: Layouts.ALL.getValue("en")
     }
 
     private var lookDark: Boolean? = null
@@ -148,7 +159,7 @@ class GlassKeyboardService : InputMethodService() {
                 text = "📋"
                 textSize = 16f
                 gravity = Gravity.CENTER
-                setOnClickListener { pasteClipboard() }
+                setOnClickListener { mode = Mode.CLIPBOARD; render(animated = true) }
             },
             LinearLayout.LayoutParams(dp(44), -1)
         )
@@ -175,6 +186,9 @@ class GlassKeyboardService : InputMethodService() {
         ScreenProbe.active = Prefs.bool(this, Prefs.ADAPTIVE)
         handler.removeCallbacks(adaptTick)
         handler.post(adaptTick)
+        if (Prefs.bool(this, Prefs.CLIPBOARD_HISTORY)) {
+            try { clipboardManager?.addPrimaryClipChangedListener(clipboardWatcher) } catch (_: Exception) { }
+        }
         mode = Mode.LETTERS
         capsLock = false
         accentChoices = null
@@ -192,6 +206,7 @@ class GlassKeyboardService : InputMethodService() {
         handler.removeCallbacksAndMessages(null)
         touchEngine.cancelAll()
         ScreenProbe.active = false
+        try { clipboardManager?.removePrimaryClipChangedListener(clipboardWatcher) } catch (_: Exception) { }
         dismissPopup()
         super.onFinishInputView(finishingInput)
     }
@@ -244,6 +259,8 @@ class GlassKeyboardService : InputMethodService() {
         keysBox.removeAllViews()
         if (mode == Mode.EMOJI) {
             keysBox.addView(emojiPanel(), LinearLayout.LayoutParams(-1, dp(look.keyHeight * 4)))
+        } else if (mode == Mode.CLIPBOARD) {
+            keysBox.addView(clipboardPanel(), LinearLayout.LayoutParams(-1, dp(look.keyHeight * 4)))
         } else {
             accentChoices?.let { keysBox.addView(accentRow(it)) }
             if (mode == Mode.SEARCH) addSearchPanel()
@@ -591,7 +608,8 @@ class GlassKeyboardService : InputMethodService() {
                 afterCommit()
             }
             else -> {
-                ic?.commitText(if (shifted || capsLock) k.uppercase() else k, 1)
+                val output = if (shifted || capsLock) k.uppercase() else k
+                if (!commitSmartCharacter(ic, output)) ic?.commitText(output, 1)
                 afterCommit()
             }
         }
@@ -704,8 +722,8 @@ class GlassKeyboardService : InputMethodService() {
     }
 
     /** Dictionary ranking and persistence can be expensive; serialize them off the input thread. */
-    private fun learnAsync(word: String, previous: String) {
-        val engine = typingEngine()
+    private fun learnAsync(word: String, previous: String, language: Layouts.Lang = languageForWord(word)) {
+        val engine = typingEngine(language)
         typingExecutor.execute { engine.learn(word, previous) }
     }
 
