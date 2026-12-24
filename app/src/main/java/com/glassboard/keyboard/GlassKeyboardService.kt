@@ -44,7 +44,7 @@ class GlassKeyboardService : InputMethodService() {
     private val typingExecutor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "GlassBoard-Typing").apply { isDaemon = true }
     }
-    private var suggestionGeneration = 0
+    @Volatile private var suggestionGeneration = 0
     private val dictionaries = HashMap<String, Dictionary>()
     private val typingEngines = HashMap<String, TypingEngine>()
     private var click: ClickSound? = null
@@ -615,7 +615,6 @@ class GlassKeyboardService : InputMethodService() {
             !protectedCapitalization &&
             !dict.contains(lower)
         ) {
-            ) {
             // Correction can be expensive for a large dictionary; never run it on the input thread.
             typingExecutor.execute {
                 val fixed = engine.correct(lower, previous)
