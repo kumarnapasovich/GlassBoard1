@@ -57,6 +57,17 @@ object Emoji {
 
     private val FLAGS = FLAG_CODES.map { flag(it) } + c(0x1F3C1, 0x1F6A9, 0x1F38C, 0x1F3F4)
 
+    /** Skin tone variants (light to dark) for emoji that have a tone, or null. */
+    fun toneVariants(e: String): List<String>? {
+        if (e.codePointCount(0, e.length) != 1) return null
+        val cp = e.codePointAt(0)
+        val toned = cp == 0x261D || cp == 0x1F4AA || cp in 0x270A..0x270D ||
+            cp in 0x1F446..0x1F450 || cp in 0x1F466..0x1F478 && cp !in 0x1F46A..0x1F46D && cp != 0x1F46F ||
+            cp in 0x1F481..0x1F483 || cp in 0x1F485..0x1F487 || cp in 0x1F645..0x1F64F || cp in 0x1F9D1..0x1F9DD
+        if (!toned) return null
+        return (0 until 5).map { e + cp(0x1F3FB + it) }
+    }
+
     /** Category tab icon and its emoji, in panel order (the "recent" tab is added at runtime). */
     val CATEGORIES: List<Pair<String, List<String>>> = listOf(
         "😀" to SMILEYS.distinct(),

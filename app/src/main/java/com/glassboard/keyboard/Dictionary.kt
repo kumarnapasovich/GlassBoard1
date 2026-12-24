@@ -71,6 +71,26 @@ class Dictionary(context: Context, private val code: String, private val alphabe
         return best
     }
 
+    /** Swipe typing: the most common word that starts and ends where the path does and follows its letters. */
+    fun glide(path: String): String? {
+        if (path.length < 3) return null
+        val first = path.first()
+        val last = path.last()
+        val pathLetters = path.toSet().size
+        return ordered.asSequence()
+            .filter { it.length >= 2 && it.first() == first && it.last() == last }
+            .filter { isSubsequence(it, path) && it.toSet().size * 10 >= pathLetters * 7 }
+            .firstOrNull()
+    }
+
+    private fun isSubsequence(word: String, path: String): Boolean {
+        var i = 0
+        for (ch in path) {
+            if (i < word.length && word[i] == ch) i++
+        }
+        return i == word.length
+    }
+
     fun learn(word: String) {
         val w = word.lowercase()
         if (w.length < 2 || w.any { !it.isLetter() }) return

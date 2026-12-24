@@ -62,6 +62,8 @@ class GlassKeyboardService : InputMethodService() {
     private var spaceMoved = false
     private var cancelled = false
     private var longFired = false
+    private val glidePath = StringBuilder()
+    private var skinChoices: List<String>? = null
 
     private val currentLang: Layouts.Lang
         get() = enabledLangs[lang.coerceIn(0, enabledLangs.size - 1)]
@@ -134,6 +136,7 @@ class GlassKeyboardService : InputMethodService() {
         mode = Mode.LETTERS
         capsLock = false
         accentChoices = null
+        skinChoices = null
         sentenceCaps = info?.let {
             (it.inputType and InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT &&
                 (it.inputType and InputType.TYPE_TEXT_FLAG_CAP_SENTENCES) != 0
@@ -346,6 +349,8 @@ class GlassKeyboardService : InputMethodService() {
                 spaceMoved = false
                 cancelled = false
                 longFired = false
+                glidePath.setLength(0)
+                if (mode == Mode.LETTERS && token.length == 1 && token[0].isLetter()) glidePath.append(token)
                 press(v, true)
                 feedback(soundFor(token))
                 when {
@@ -364,6 +369,10 @@ class GlassKeyboardService : InputMethodService() {
             MotionEvent.ACTION_MOVE -> {
                 val v = downView ?: return true
                 val token = downToken ?: return true
+                if (glidePath.isNotEmpty()) {
+                    val k = hitKey(e.x, e.y)?.tag as? String
+                    if (k != null && k.length == 1 && k[0].isLetter() && k != glidePath.last().toString()) glidePath.append(k)
+                }
                 if (token == "SPACE") {
                     val dx = e.x - spaceLastX
                     if (abs(dx) > dp(9).toFloat()) {
@@ -387,7 +396,9 @@ class GlassKeyboardService : InputMethodService() {
                 dismissPopup()
                 if (v != null && token != null) {
                     press(v, false)
-                    if (!cancelled && !longFired) {
+                    if (cancelled && glidePath.length >= 3 && mode == Mode.LETTERS && !longFired) {
+                        commitGlide()
+                    } else if (!cancelled && !longFired) {
                         when (token) {
                             "BACK" -> Unit
                             "SPACE" -> if (!spaceMoved) onKey("SPACE")
@@ -540,6 +551,22 @@ class GlassKeyboardService : InputMethodService() {
         dict.learn(lower)
     }
 
+    /** Swipe typing: the letters the finger passed over become the best matching word. */
+    private fun commitGlide() {
+        val ic = currentInputConnection ?: return
+        val path = glidePath.toString()
+        glidePath.setLength(0)
+        val word = dictionary().glide(path) ?: return
+        val out = if (shifted || capsLock) word.replaceFirstChar { it.uppercase() } else word
+        val before = ic.getTextBeforeCursor(1, 0)?.toString() ?: ""
+        val lead = if (before.isNotEmpty() && !before[0].isWhitespace()) " " else ""
+        feedback(ClickSound.Kind.LETTER)
+        ic.commitText("$lead$out ", 1)
+        dictionary().learn(word)
+        lastSpaceTap = 0L
+        afterCommit()
+    }
+
     private fun pickSuggestion(i: Int) {
         val s = suggestions.getOrNull(i) ?: return
         val ic = currentInputConnection ?: return
@@ -676,6 +703,13 @@ class GlassKeyboardService : InputMethodService() {
                     textSize = 24f
                     gravity = Gravity.CENTER
                     setOnClickListener { insertEmoji(e) }
+                    setOnLongClickListener {
+                        Emoji.toneVariants(e)?.let {
+                            skinChoices = it
+                            render()
+                        }
+                        true
+                    }
                 }, LinearLayout.LayoutParams(0, dp(look.keyHeight), 1f))
             }
             repeat(8 - chunk.size) {
@@ -686,6 +720,19 @@ class GlassKeyboardService : InputMethodService() {
 
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            skinChoices?.let { choices ->
+                addView(LinearLayout(this@GlassKeyboardService).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    choices.forEach { v ->
+                        addView(TextView(this@GlassKeyboardService).apply {
+                            text = v
+                            textSize = 24f
+                            gravity = Gravity.CENTER
+                            setOnClickListener { insertEmoji(v) }
+                        }, LinearLayout.LayoutParams(0, dp(38), 1f))
+                    }
+                }, LinearLayout.LayoutParams(-1, dp(38)))
+            }
             addView(tabs, LinearLayout.LayoutParams(-1, dp(38)))
             addView(
                 ScrollView(this@GlassKeyboardService).apply { addView(grid) },
@@ -704,6 +751,7 @@ class GlassKeyboardService : InputMethodService() {
     }
 
     private fun insertEmoji(e: String) {
+        skinChoices = null
         feedback(ClickSound.Kind.LETTER)
         currentInputConnection?.commitText(e, 1)
         val recent = (listOf(e) + Prefs.str(this, Prefs.RECENT).split(" ").filter { it.isNotEmpty() && it != e })
