@@ -1061,7 +1061,7 @@ class GlassKeyboardService : InputMethodService() {
         keysBox.getLocationInWindow(parentLoc)
         val xInParent = (loc[0] + anchor.width / 2f - width / 2f - parentLoc[0])
             .coerceIn(dp(4).toFloat(), (keysBox.width - width - dp(4)).coerceAtLeast(dp(4)).toFloat())
-        val yInParent = (loc[1] - height - dp(5) - parentLoc[1]).coerceAtLeast(dp(2).toFloat())
+        val yInParent = (loc[1] - height - dp(5) - parentLoc[1]).toFloat().coerceAtLeast(dp(2).toFloat())
 
         variantPopupChoices = shown
         variantPopupViews = views
