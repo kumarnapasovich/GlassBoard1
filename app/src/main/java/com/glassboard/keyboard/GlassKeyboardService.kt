@@ -637,7 +637,7 @@ class GlassKeyboardService : InputMethodService() {
             }
             return
         }
-        engine.learn(lower, previous)
+        learnAsync(lower, previous)
     }
 
     /** Swipe typing: the letters the finger passed over become the best matching word. */
