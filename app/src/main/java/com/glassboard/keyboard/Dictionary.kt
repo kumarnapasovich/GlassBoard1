@@ -161,11 +161,27 @@ class Dictionary(context: Context, private val code: String, private val alphabe
         return i == word.length
     }
 
+    /** Most frequently used words added by the user, for the personal dictionary screen. */
+    fun learnedWords(limit: Int = 100): List<String> =
+        learned.entries.sortedByDescending { it.value }.take(limit).map { it.key }
+
+    /** Removes a learned boost. A word in the bundled base dictionary remains valid. */
+    fun forget(word: String) {
+        if (learned.remove(word.lowercase()) != null) {
+            rebuild()
+            persistLearned()
+        }
+    }
+
     fun learn(word: String) {
         val w = word.lowercase()
         if (w.length < 2 || w.any { !it.isLetter() }) return
         learned[w] = (learned[w] ?: 0) + 1
         rebuild()
+        persistLearned()
+    }
+
+    private fun persistLearned() {
         store.edit().putString(
             storeKey,
             learned.entries.sortedByDescending { it.value }.take(2000)
