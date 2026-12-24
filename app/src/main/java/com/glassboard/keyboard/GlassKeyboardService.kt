@@ -98,7 +98,8 @@ class GlassKeyboardService : InputMethodService() {
             val code = if (lower.any { it in "іїєґ" }) "uk" else "ru"
             return enabledLangs.firstOrNull { it.code == code } ?: Layouts.ALL.getValue(code)
         }
-        return enabledLangs.firstOrNull { it.code !in setOf("ru", "uk") }
+        return currentLang.takeIf { it.code !in setOf("ru", "uk") }
+            ?: enabledLangs.firstOrNull { it.code !in setOf("ru", "uk") }
             ?: Layouts.ALL.getValue("en")
     }
 
@@ -848,9 +849,8 @@ class GlassKeyboardService : InputMethodService() {
         if (ch in setOf('.', ',', '!', '?', ':', ';')) {
             val decimal = ch in setOf('.', ',') &&
                 before.lastOrNull()?.isDigit() == true && after.firstOrNull()?.isDigit() == true
-            if (!decimal && (after.isEmpty() || !after.first().isWhitespace()) &&
-                after.firstOrNull() !in setOf(')', ']', '}', '"', '»')
-            ) {
+            val nextIsClosing = after.firstOrNull()?.let { it in setOf(')', ']', '}', '"', '»') } == true
+            if (!decimal && !nextIsClosing && (after.isEmpty() || !after.first().isWhitespace())) {
                 ic.commitText("$ch ", 1)
                 return true
             }
