@@ -16,10 +16,13 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.animation.OvershootInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import android.widget.BaseAdapter
 import android.widget.FrameLayout
+import android.widget.GridView
 import android.widget.LinearLayout
 import android.widget.PopupWindow
 import android.widget.ScrollView
@@ -854,36 +857,46 @@ class GlassKeyboardService : InputMethodService() {
         tabs.addView(smallKey("⌫") { deleteOne() }, LinearLayout.LayoutParams(0, dp(38), 1.6f))
 
         val items = cats[emojiCategory].second
-        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        if (items.isEmpty()) {
-            grid.addView(TextView(this).apply {
-                text = "Здесь будут недавние эмодзи"
-                setTextColor(look.textColor)
-                gravity = Gravity.CENTER
-                setPadding(0, dp(20), 0, 0)
-            })
-        }
-        items.chunked(8).forEach { chunk ->
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            chunk.forEach { e ->
-                row.addView(TextView(this).apply {
-                    text = e
-                    textSize = 24f
-                    gravity = Gravity.CENTER
-                    setOnClickListener { insertEmoji(e) }
-                    setOnLongClickListener {
-                        Emoji.toneVariants(e)?.let {
-                            skinChoices = it
-                            render()
-                        }
-                        true
+        val grid = GridView(this).apply {
+            numColumns = 8
+            horizontalSpacing = dp(1)
+            verticalSpacing = dp(1)
+            stretchMode = GridView.STRETCH_COLUMN_WIDTH
+            clipToPadding = false
+            adapter = object : BaseAdapter() {
+                override fun getCount(): Int = items.size
+                override fun getItem(position: Int): String = items[position]
+                override fun getItemId(position: Int): Long = position.toLong()
+                override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View {
+                    val cell = (convertView as? TextView) ?: TextView(this@GlassKeyboardService).apply {
+                        gravity = Gravity.CENTER
+                        textSize = 24f
+                        includeFontPadding = false
+                        layoutParams = ViewGroup.LayoutParams(-1, dp(look.keyHeight))
                     }
-                }, LinearLayout.LayoutParams(0, dp(look.keyHeight), 1f))
+                    cell.text = items[position]
+                    return cell
+                }
             }
-            repeat(8 - chunk.size) {
-                row.addView(View(this), LinearLayout.LayoutParams(0, dp(look.keyHeight), 1f))
+            setOnItemClickListener { _, _, position, _ -> insertEmoji(items[position]) }
+            setOnItemLongClickListener { _, _, position, _ ->
+                Emoji.toneVariants(items[position])?.let {
+                    skinChoices = it
+                    render()
+                }
+                true
             }
-            grid.addView(row)
+        }
+        val emptyGrid = TextView(this).apply {
+            text = "Здесь будут недавние эмодзи"
+            setTextColor(look.textColor)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(20), 0, 0)
+        }
+        val gridContainer = FrameLayout(this).apply {
+            addView(grid, FrameLayout.LayoutParams(-1, -1))
+            addView(emptyGrid, FrameLayout.LayoutParams(-1, -1))
+            grid.emptyView = emptyGrid
         }
 
         return LinearLayout(this).apply {
@@ -903,7 +916,7 @@ class GlassKeyboardService : InputMethodService() {
             }
             addView(tabs, LinearLayout.LayoutParams(-1, dp(38)))
             addView(
-                ScrollView(this@GlassKeyboardService).apply { addView(grid) },
+                gridContainer,
                 LinearLayout.LayoutParams(-1, dp(look.keyHeight * 4 - 38))
             )
         }
