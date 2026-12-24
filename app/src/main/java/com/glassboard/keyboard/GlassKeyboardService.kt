@@ -666,7 +666,7 @@ class GlassKeyboardService : InputMethodService() {
                             val out = if (word[0].isUpperCase()) fixed.replaceFirstChar { it.uppercase() } else fixed
                             active.deleteSurroundingText(word.length + 1, 0)
                             active.commitText("$out ", 1)
-                            learnAsync(fixed, previous, language)
+                            learnAsync(fixed, previous, language, previousPreviousWord())
                             updateSuggestions()
                         }
                     }
@@ -676,7 +676,7 @@ class GlassKeyboardService : InputMethodService() {
             }
             return
         }
-        learnAsync(lower, previous, language)
+        learnAsync(lower, previous, language, previousPreviousWord())
     }
 
     /** Swipe typing: the letters the finger passed over become the best matching word. */
@@ -690,7 +690,7 @@ class GlassKeyboardService : InputMethodService() {
         val lead = if (before.isNotEmpty() && !before[0].isWhitespace()) " " else ""
         feedback(ClickSound.Kind.LETTER)
         ic.commitText("$lead$out ", 1)
-        learnAsync(word, previous)
+        learnAsync(word, previous, languageForWord(word), previousPreviousWord())
         lastSpaceTap = 0L
         afterCommit()
     }
@@ -704,7 +704,7 @@ class GlassKeyboardService : InputMethodService() {
         ic.deleteSurroundingText(typed.length, 0)
         val fixed = if (typed.isNotEmpty() && typed[0].isUpperCase()) s.replaceFirstChar { it.uppercase() } else s
         ic.commitText("$fixed ", 1)
-        learnAsync(fixed, previous)
+        learnAsync(fixed, previous, languageForWord(fixed), previousPreviousWord())
         lastSpaceTap = 0L
         afterCommit()
     }
@@ -870,9 +870,14 @@ class GlassKeyboardService : InputMethodService() {
     }
 
     /** Dictionary ranking and persistence can be expensive; serialize them off the input thread. */
-    private fun learnAsync(word: String, previous: String, language: Layouts.Lang = languageForWord(word)) {
+    private fun learnAsync(
+        word: String,
+        previous: String,
+        language: Layouts.Lang = languageForWord(word),
+        previousPrevious: String = previousPreviousWord()
+    ) {
         val engine = typingEngine(language)
-        typingExecutor.execute { engine.learn(word, previous) }
+        typingExecutor.execute { engine.learn(word, previous, previousPrevious) }
     }
 
     private fun deleteOne() {
@@ -924,6 +929,15 @@ class GlassKeyboardService : InputMethodService() {
         return WORD_END.find(normalized)?.value?.lowercase() ?: ""
     }
 
+    /** Word before [previousWord], used for local three-word phrase prediction. */
+    private fun previousPreviousWord(): String {
+        val before = currentInputConnection?.getTextBeforeCursor(180, 0)?.toString() ?: return ""
+        val current = currentWord()
+        val completed = if (current.isNotEmpty() && before.endsWith(current)) before.dropLast(current.length) else before
+        val words = WORD_END.findAll(completed.trimEnd()).map { it.value.lowercase() }.toList()
+        return words.getOrNull(words.lastIndex - 1).orEmpty()
+    }
+
     private fun updateSuggestions() {
         val generation = ++suggestionGeneration
         val enabled = Prefs.bool(this, Prefs.SUGGEST) && mode == Mode.LETTERS
@@ -941,14 +955,15 @@ class GlassKeyboardService : InputMethodService() {
             if (typed.isEmpty()) true
             else if (cyrillic) language.code in setOf("ru", "uk")
             else language.code !in setOf("ru", "uk")
-        }
+        }.sortedBy { if (it.code == currentLang.code) 0 else 1 }
         val engines = matching.map { typingEngine(it) }
+        val previousPrevious = previousPreviousWord()
         suggestions = if (typed.isEmpty()) emptyList() else listOf(typed)
         renderSuggestionViews()
 
         typingExecutor.execute {
             if (generation != suggestionGeneration) return@execute
-            val ranked = engines.flatMap { it.suggest(typed, previous, 3) }.distinct()
+            val ranked = engines.flatMap { it.suggest(typed, previous, previousPrevious, 3) }.distinct()
             val result = if (typed.isEmpty()) ranked else {
                 (listOf(typed) + ranked.filterNot { it.equals(typed, ignoreCase = true) }).take(3)
             }
