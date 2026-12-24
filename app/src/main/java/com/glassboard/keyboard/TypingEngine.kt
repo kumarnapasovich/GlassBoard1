@@ -104,9 +104,7 @@ class TypingEngine(
      * treated as a common single typing slip.
      */
     private fun weightedDistance(a: String, b: String): Double {
-        val rows = when (languageRows()) {
-            else -> languageRows()
-        }
+        val rows = languageRows()
         fun keyPosition(ch: Char): Pair<Int, Int>? {
             val lower = ch.lowercaseChar()
             rows.forEachIndexed { row, value ->
