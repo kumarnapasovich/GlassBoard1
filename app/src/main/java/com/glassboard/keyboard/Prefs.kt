@@ -16,13 +16,14 @@ object Prefs {
     const val KEY_HEIGHT = "key_height"    // dp, 36..60
     const val KEY_RADIUS = "key_radius"    // dp, 0..30
     const val KEY_GAP = "key_gap"          // dp, 0..8
-    const val KEY_STYLE = "key_style"      // 0 glass, 1 solid, 2 outline
+    const val KEY_STYLE = "key_style"      // 0 glass, 1 solid, 2 outline, 3 iOS
     const val KEY_STROKE = "key_stroke"    // dp, 0..3
     const val KEY_HIGHLIGHT = "key_highlight" // 0..100 glass sheen strength
     const val KEY_FONT = "key_font"        // sp, 14..30
     const val TEXT_COLOR = "text_color"    // 0 auto, 1 light, 2 dark
     const val POPUP = "popup"              // letter preview bubble
     const val LONG_PRESS = "long_press"    // ms, 200..700
+    const val NUMBER_ROW = "number_row"    // digits row above the letters
 
     // Typing
     const val AUTO_CAP = "auto_cap"
@@ -41,21 +42,22 @@ object Prefs {
 
     private val defaults: Map<String, Any> = mapOf(
         THEME to 0,
-        BACKGROUND to 1,
+        BACKGROUND to 0,
         ACCENT to 0,
         ACCENT_HUE to 210,
-        OPACITY to 40,
+        OPACITY to 60,
         BLUR to 70,
         KEY_HEIGHT to 44,
-        KEY_RADIUS to 12,
+        KEY_RADIUS to 8,
         KEY_GAP to 3,
-        KEY_STYLE to 0,
-        KEY_STROKE to 1,
+        KEY_STYLE to 3,
+        KEY_STROKE to 0,
         KEY_HIGHLIGHT to 60,
         KEY_FONT to 22,
         TEXT_COLOR to 0,
         POPUP to true,
         LONG_PRESS to 400,
+        NUMBER_ROW to false,
         AUTO_CAP to true,
         DOUBLE_SPACE to true,
         SUGGEST to true,

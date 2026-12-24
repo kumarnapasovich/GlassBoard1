@@ -1,5 +1,6 @@
 package com.glassboard.keyboard
 
+import android.content.ClipboardManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
@@ -100,6 +101,19 @@ class GlassKeyboardService : InputMethodService() {
             suggestViews.add(tv)
             suggestBar.addView(tv, LinearLayout.LayoutParams(0, -1, 1f))
         }
+        suggestBar.addView(
+            View(this).apply { setBackgroundColor(Color.argb(0x40, 128, 128, 128)) },
+            LinearLayout.LayoutParams(dp(1), dp(20))
+        )
+        suggestBar.addView(
+            TextView(this).apply {
+                text = "📋"
+                textSize = 16f
+                gravity = Gravity.CENTER
+                setOnClickListener { pasteClipboard() }
+            },
+            LinearLayout.LayoutParams(dp(44), -1)
+        )
         keysBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setOnTouchListener { _, e -> onKeysTouch(e) }
@@ -179,6 +193,9 @@ class GlassKeyboardService : InputMethodService() {
                 Mode.LETTERS -> currentLang.rows
                 Mode.SYMBOLS -> Layouts.SYMBOLS1
                 else -> Layouts.SYMBOLS2
+            }
+            if (mode == Mode.LETTERS && Prefs.bool(this, Prefs.NUMBER_ROW)) {
+                keysBox.addView(keyRow(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")))
             }
             rows.forEach { keysBox.addView(keyRow(it)) }
             keysBox.addView(keyRow(bottomRow()))
@@ -333,7 +350,9 @@ class GlassKeyboardService : InputMethodService() {
                 feedback(soundFor(token))
                 when {
                     token == "BACK" -> handler.postDelayed(repeatDelete, 450L).also { deleteOne() }
-                    token == "SPACE" -> Unit
+                    token == "SPACE" -> {
+                        if (canLongPress(token)) handler.postDelayed(longPress, longPressMs)
+                    }
                     else -> {
                         if (popupEnabled && mode == Mode.LETTERS && token.length == 1 && token[0].isLetter()) {
                             showPopup(v, displayChar(token))
@@ -349,6 +368,7 @@ class GlassKeyboardService : InputMethodService() {
                     val dx = e.x - spaceLastX
                     if (abs(dx) > dp(9).toFloat()) {
                         spaceMoved = true
+                        handler.removeCallbacks(longPress)
                         sendDownUpKeyEvents(if (dx > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT)
                         spaceLastX = e.x
                     }
@@ -391,7 +411,9 @@ class GlassKeyboardService : InputMethodService() {
     }
 
     private fun canLongPress(token: String): Boolean =
-        token == "GLOBE" || (mode == Mode.LETTERS && currentLang.accents.containsKey(token))
+        token == "GLOBE" ||
+            (token == "SPACE" && enabledLangs.size > 1) ||
+            (mode == Mode.LETTERS && currentLang.accents.containsKey(token))
 
     private fun onLongPress() {
         val token = downToken ?: return
@@ -399,6 +421,14 @@ class GlassKeyboardService : InputMethodService() {
         dismissPopup()
         if (token == "GLOBE") {
             switchToNextInputMethod(false)
+            return
+        }
+        if (token == "SPACE") {
+            // Long space switches the language, as in Gboard.
+            lang = (lang + 1) % enabledLangs.size
+            shifted = capsLock || needsAutoCap()
+            feedback(ClickSound.Kind.MODIFIER)
+            render(animated = true)
             return
         }
         val base = currentLang.accents[token] ?: return
@@ -530,6 +560,17 @@ class GlassKeyboardService : InputMethodService() {
         accentChoices = null
         shifted = capsLock || needsAutoCap()
         if (prevShifted != shifted || prevAccent) render() else updateSuggestions()
+    }
+
+    /** Inserts the current clipboard text, if there is any. */
+    private fun pasteClipboard() {
+        val clipboard = getSystemService(ClipboardManager::class.java) ?: return
+        val text = clipboard.primaryClip?.takeIf { it.itemCount > 0 }
+            ?.getItemAt(0)?.coerceToText(this)?.toString()
+        if (text.isNullOrEmpty()) return
+        feedback(ClickSound.Kind.LETTER)
+        currentInputConnection?.commitText(text, 1)
+        afterCommit()
     }
 
     private fun deleteOne() {

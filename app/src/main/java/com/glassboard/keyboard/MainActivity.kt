@@ -128,11 +128,12 @@ class MainActivity : Activity() {
             box.addView(seekRow("Промежуток между клавишами", Prefs.KEY_GAP, 0, 8, " dp", dark))
             box.addView(sub("Стиль", dark))
             box.addView(
-                chipRow(listOf("Стекло", "Матовые", "Контур"), Prefs.int(this, Prefs.KEY_STYLE), dark) { i ->
+                chipRow(listOf("Стекло", "Матовые", "Контур", "iOS"), Prefs.int(this, Prefs.KEY_STYLE), dark) { i ->
                     Prefs.setInt(this, Prefs.KEY_STYLE, i)
                     refreshPreview()
                 }
             )
+            box.addView(switchRow("Ряд цифр над буквами", Prefs.NUMBER_ROW, dark))
             box.addView(seekRow("Обводка", Prefs.KEY_STROKE, 0, 3, " dp", dark))
             box.addView(seekRow("Блик на стекле", Prefs.KEY_HIGHLIGHT, 0, 100, "%", dark))
             box.addView(seekRow("Размер шрифта", Prefs.KEY_FONT, 14, 30, " sp", dark))

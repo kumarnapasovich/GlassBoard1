@@ -91,7 +91,8 @@ class Look(ctx: Context) {
     init {
         val presets = Style.BACKGROUNDS
         val preset = presets[Prefs.int(ctx, Prefs.BACKGROUND).coerceIn(0, presets.size - 1)]
-        val neutral = if (dark) Color.BLACK else Color.WHITE
+        // Neutral panel uses the iOS keyboard greys.
+        val neutral = if (dark) Color.rgb(0x2C, 0x2C, 0x2E) else Color.rgb(0xD1, 0xD3, 0xD9)
         val alpha = Prefs.int(ctx, Prefs.OPACITY) * 255 / 100
         val top = if (preset.top == 0L) neutral else preset.top.toInt()
         val bottom = if (preset.top == 0L) neutral else preset.bottom.toInt()
@@ -135,6 +136,7 @@ class KeyFactory(val look: Look) {
     fun key(action: Boolean, special: Boolean): Drawable {
         val l = look
         val radius = min(l.dpF(l.radius), l.dpF(l.keyHeight - 2 * l.gap) / 2f)
+        if (l.keyStyle == 3) return iosKey(action, special, radius)
         val (top, bottom) = fill(action, special)
 
         val body = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(top, bottom)).apply {
@@ -170,6 +172,44 @@ class KeyFactory(val look: Look) {
         }
         return InsetDrawable(states, l.dp(l.gap), l.dp(l.gap), l.dp(l.gap), l.dp(l.gap))
     }
+
+    /**
+     * iOS keyboard key: an opaque face sitting on a darker plate, so the plate shows as a
+     * 1 dp shadow underneath. Letters are white, function keys grey, the action key accent.
+     */
+    private fun iosKey(action: Boolean, special: Boolean, radius: Float): Drawable {
+        val l = look
+        val face: Int = when {
+            action -> l.accent
+            special -> if (l.dark) Color.rgb(0x63, 0x63, 0x68) else Color.rgb(0xAD, 0xB3, 0xBE)
+            else -> if (l.dark) Color.rgb(0x6B, 0x6B, 0x70) else Color.WHITE
+        }
+        val pressedFace = darken(face, if (l.dark) 0.7f else 0.84f)
+        val plate = if (l.dark) Color.rgb(0x1A, 0x1A, 0x1C) else Color.rgb(0x8A, 0x8E, 0x96)
+        val base = GradientDrawable().apply {
+            cornerRadius = radius
+            setColor(plate)
+        }
+        val up = LayerDrawable(arrayOf<Drawable>(
+            base,
+            GradientDrawable().apply { cornerRadius = radius; setColor(face) }
+        )).apply { setLayerInset(1, 0, 0, 0, l.dp(1)) }
+        val down = LayerDrawable(arrayOf<Drawable>(
+            base,
+            GradientDrawable().apply { cornerRadius = radius; setColor(pressedFace) }
+        )).apply { setLayerInset(1, 0, 0, 0, l.dp(1)) }
+        val states = StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), down)
+            addState(intArrayOf(), up)
+        }
+        return InsetDrawable(states, l.dp(l.gap), l.dp(l.gap), l.dp(l.gap), l.dp(l.gap))
+    }
+
+    private fun darken(color: Int, factor: Float): Int = Color.rgb(
+        (Color.red(color) * factor).toInt(),
+        (Color.green(color) * factor).toInt(),
+        (Color.blue(color) * factor).toInt()
+    )
 
     private fun fill(action: Boolean, special: Boolean): Pair<Int, Int> {
         val l = look
