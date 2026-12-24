@@ -11,35 +11,30 @@ import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import java.util.concurrent.Executors
 
-/** Shared between the keyboard and the screen service. Positions are screen pixels, luminance 0..255. */
+/** Shared adaptive sample. Only brightness and an average colour are retained, never the screenshot. */
 object ScreenProbe {
     @Volatile var connected = false
     @Volatile var active = false
     @Volatile var sampleTop = -1
     @Volatile var dark: Boolean? = null
     @Volatile var luminance = -1.0
-    /** Average colour of the strip above the keys: used as the glow on the panel edge. */
     @Volatile var tint = 0
-    /** Screen area from the top of the keyboard down, scaled to half size, for the live glass lens. */
-    @Volatile var snapshot: android.graphics.Bitmap? = null
-    /** Height of the keyboard panel in screen pixels. */
-    @Volatile var panelHeight = 0
 
-    /** Hysteresis: the theme only flips when the brightness clearly crosses the other threshold. */
+    /** Hysteresis prevents the keyboard theme from flickering around the midpoint. */
     fun update(lum: Double) {
         if (lum < 0) return
         luminance = lum
         dark = when (dark) {
             null -> lum < 128
-            true -> lum > 150 == false
+            true -> lum <= 150
             false -> lum < 106
         }
     }
 }
 
 /**
- * Takes a screenshot a few times a second while the keyboard is open and reads how bright
- * the app above the keys is. It keeps only one number and never stores the image.
+ * Samples the area behind the keyboard for adaptive colours only.
+ * Glass rendering itself does not depend on screenshots or this service.
  */
 class ScreenProbeService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
@@ -65,9 +60,16 @@ class ScreenProbeService : AccessibilityService() {
         handler.removeCallbacks(tick)
         ScreenProbe.connected = false
         ScreenProbe.dark = null
-        ScreenProbe.snapshot?.let { if (!it.isRecycled) it.recycle() }
-        ScreenProbe.snapshot = null
+        ScreenProbe.tint = 0
         return super.onUnbind(intent)
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(tick)
+        ScreenProbe.active = false
+        ScreenProbe.connected = false
+        executor.shutdownNow()
+        super.onDestroy()
     }
 
     private fun capture() {
@@ -77,22 +79,18 @@ class ScreenProbeService : AccessibilityService() {
         takeScreenshot(Display.DEFAULT_DISPLAY, executor, object : TakeScreenshotCallback {
             override fun onSuccess(result: ScreenshotResult) {
                 try {
-                    val hw = Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace) ?: return
-                    val soft = hw.copy(Bitmap.Config.ARGB_8888, false)
-                    hw.recycle()
+                    val hardware = Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace) ?: return
+                    val soft = try {
+                        hardware.copy(Bitmap.Config.ARGB_8888, false)
+                    } finally {
+                        hardware.recycle()
+                    }
                     if (soft != null) {
-                        ScreenProbe.update(sample(soft, top))
-                        val nextSnapshot = if (
-                            Prefs.bool(this@ScreenProbeService, Prefs.LIVE_GLASS) &&
-                            Prefs.bool(this@ScreenProbeService, Prefs.ADAPTIVE) &&
-                            ScreenProbe.panelHeight > 0
-                        ) snapshotOf(soft, top, ScreenProbe.panelHeight) else null
-                        val previousSnapshot = ScreenProbe.snapshot
-                        ScreenProbe.snapshot = nextSnapshot
-                        if (previousSnapshot !== nextSnapshot && previousSnapshot?.isRecycled == false) {
-                            previousSnapshot.recycle()
+                        try {
+                            ScreenProbe.update(sample(soft, top))
+                        } finally {
+                            soft.recycle()
                         }
-                        soft.recycle()
                     }
                 } finally {
                     result.hardwareBuffer.close()
@@ -103,19 +101,7 @@ class ScreenProbeService : AccessibilityService() {
         })
     }
 
-    /** The area directly above the keyboard, so the keys themselves are not in the snapshot. */
-    private fun snapshotOf(bmp: Bitmap, top: Int, h: Int): Bitmap? {
-        val y0 = (top - h).coerceIn(0, bmp.height - 2)
-        val y1 = top.coerceIn(y0 + 1, bmp.height)
-        val crop = Bitmap.createBitmap(bmp, 0, y0, bmp.width, y1 - y0)
-        return try {
-            Bitmap.createScaledBitmap(crop, maxOf(1, crop.width / 4), maxOf(1, crop.height / 4), true)
-        } finally {
-            if (crop !== bmp && !crop.isRecycled) crop.recycle()
-        }
-    }
-
-    /** Average brightness of the strip just above the keyboard. */
+    /** Reads sparse pixels from the strip directly above the keyboard. */
     private fun sample(bmp: Bitmap, top: Int): Double {
         val y0 = (top - 300).coerceIn(0, bmp.height - 1)
         val y1 = (top - 8).coerceIn(y0, bmp.height - 1)

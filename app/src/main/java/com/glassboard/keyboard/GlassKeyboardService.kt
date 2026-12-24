@@ -16,6 +16,7 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowManager
 import android.view.animation.OvershootInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -81,22 +82,35 @@ class GlassKeyboardService : InputMethodService() {
     private var lookDark: Boolean? = null
 
     /** Every second: if the brightness behind the keys changed side, rebuild the keys in the other theme. */
+    private var lastTintRefreshAt = 0L
+
     private val adaptTick = object : Runnable {
         override fun run() {
             if (Prefs.bool(this@GlassKeyboardService, Prefs.ADAPTIVE) && ::keysBox.isInitialized) {
                 val loc = IntArray(2)
                 root.getLocationOnScreen(loc)
                 ScreenProbe.sampleTop = loc[1]
-                ScreenProbe.panelHeight = root.height
+
                 val sampled = ScreenProbe.dark
                 if (sampled != null && sampled != lookDark) {
                     loadSettings()
                     render()
                 } else {
-                    // Same theme, but the colour behind the keys may have changed: refresh the panel edge only.
-                    look = Look(this@GlassKeyboardService)
-                    factory = KeyFactory(look)
-                    root.background = factory.panel()
+                    val tint = ScreenProbe.tint
+                    val previous = look.edgeColor
+                    val changedEnough = tint != 0 && (
+                        abs(Color.red(tint) - Color.red(previous)) >= 20 ||
+                        abs(Color.green(tint) - Color.green(previous)) >= 20 ||
+                        abs(Color.blue(tint) - Color.blue(previous)) >= 20
+                    )
+                    val now = android.os.SystemClock.uptimeMillis()
+                    if (changedEnough && now - lastTintRefreshAt >= 1400L) {
+                        look = Look(this@GlassKeyboardService)
+                        factory = KeyFactory(look)
+                        root.background = factory.panel()
+                        render()
+                        lastTintRefreshAt = now
+                    }
                 }
                 handler.postDelayed(this, 900L)
             }
@@ -225,11 +239,17 @@ class GlassKeyboardService : InputMethodService() {
         val w = window?.window ?: return
         w.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val radius = Prefs.int(this, Prefs.BLUR) * 150 / 100
+            val enabled = Prefs.bool(this, Prefs.LIVE_GLASS)
+            val radius = if (enabled) Prefs.int(this, Prefs.BLUR).coerceIn(0, 100) * 150 / 100 else 0
             try {
+                if (radius > 0) {
+                    w.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                } else {
+                    w.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                }
                 w.setBackgroundBlurRadius(radius)
             } catch (_: Exception) {
-                // Blur is optional.
+                // Native blur is optional; the renderer keeps its glass fallback.
             }
         }
     }

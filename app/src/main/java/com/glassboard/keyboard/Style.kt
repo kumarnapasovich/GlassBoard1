@@ -91,10 +91,6 @@ class Look(ctx: Context) {
     fun dp(v: Int): Int = (v * density).toInt()
     fun dpF(v: Int): Float = v * density
 
-    /** Live lens: adaptive mode, the switch on and Android 13 or newer. */
-    val liveGlass = Prefs.bool(ctx, Prefs.LIVE_GLASS) && Prefs.bool(ctx, Prefs.ADAPTIVE) &&
-        android.os.Build.VERSION.SDK_INT >= 33
-
     /** Edge glow colour: the colour of the app behind the keys when adaptive, otherwise the accent. */
     val edgeColor: Int = run {
         val sampledTint = ScreenProbe.tint
@@ -153,35 +149,7 @@ class Look(ctx: Context) {
 /** Builds the panel, key and icon drawables from a [Look]. */
 class KeyFactory(val look: Look) {
 
-    fun panel(): Drawable {
-        if (look.liveGlass) {
-            ScreenProbe.snapshot?.let { snap ->
-                try {
-                    return LiveGlassDrawable(look, snap)
-                } catch (_: Exception) {
-                    // Shader failed to compile: fall back to the plain panel.
-                }
-            }
-        }
-        val r = look.dpF(28)
-        val radii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
-        val glass = GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(look.panelTop, look.panelBottom)
-        ).apply {
-            cornerRadii = radii
-            setStroke(look.dp(1), Style.withAlpha(look.edgeColor, 0x90))
-        }
-        val sheen = GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(Color.argb(0x33, 255, 255, 255), Color.argb(0, 255, 255, 255))
-        ).apply { cornerRadii = radii }
-        val glow = GradientDrawable(
-            GradientDrawable.Orientation.BOTTOM_TOP,
-            intArrayOf(Style.withAlpha(look.edgeColor, 0x55), Color.TRANSPARENT)
-        ).apply { cornerRadii = radii }
-        return LayerDrawable(arrayOf<Drawable>(glass, sheen, glow))
-    }
+    fun panel(): Drawable = GlassRenderer.panel(look)
 
     /** Key background with gap inset built in, so the whole cell stays touchable. */
     fun key(action: Boolean, special: Boolean): Drawable {

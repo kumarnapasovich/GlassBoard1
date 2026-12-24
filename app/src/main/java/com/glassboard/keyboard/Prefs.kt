@@ -25,7 +25,7 @@ object Prefs {
     const val LONG_PRESS = "long_press"    // ms, 200..700
     const val NUMBER_ROW = "number_row"    // digits row above the letters
     const val ADAPTIVE = "adaptive_color"  // pick light or dark from the screen behind the keys
-    const val LIVE_GLASS = "live_glass"    // AGSL lens over the screen snapshot (Android 13+)
+    const val LIVE_GLASS = "live_glass"    // enable native window background blur where supported (Android 12+)
 
     // Typing
     const val AUTO_CAP = "auto_cap"
