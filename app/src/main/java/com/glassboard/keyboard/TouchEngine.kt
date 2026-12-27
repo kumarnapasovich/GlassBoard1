@@ -78,6 +78,9 @@ class TouchEngine(
         const val PRIOR_SMOOTH = 0.05
         const val REPEAT_DELAY = 450L
         const val REPEAT_STEP = 55L
+        /** After this long of holding Backspace (counted from the first repeat), it deletes whole words. */
+        const val WORD_AFTER_MS = 900L
+        const val WORD_STEP = 130L
         const val GLIDE_MIN = 3
     }
 
@@ -93,9 +96,13 @@ class TouchEngine(
         val path = StringBuilder()
         val longRun = Runnable { fireLong(this) }
         val repeatRun = object : Runnable {
+            var held = 0L
             override fun run() {
-                sink.commit("BACK")
-                handler.postDelayed(this, REPEAT_STEP)
+                val word = held >= WORD_AFTER_MS
+                sink.commit(if (word) "BACK_WORD" else "BACK")
+                val step = if (word) WORD_STEP else REPEAT_STEP
+                held += step
+                handler.postDelayed(this, step)
             }
         }
     }

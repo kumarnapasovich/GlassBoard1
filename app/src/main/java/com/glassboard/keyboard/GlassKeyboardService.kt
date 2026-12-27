@@ -61,6 +61,8 @@ class GlassKeyboardService : InputMethodService() {
     private var popup: PopupWindow? = null
 
     // All touch handling lives in TouchEngine; this service only supplies key geometry and acts on decisions.
+    // The word being typed, kept locally: the text field is updated asynchronously, so reading it back during fast typing can lag.
+    private val wordBuf = StringBuilder()
     // Set when a variant is picked after a long press on a letter that was already typed.
     private var variantReplaces = false
     private var skinChoices: List<String>? = null
@@ -170,6 +172,7 @@ class GlassKeyboardService : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        wordBuf.clear()
         loadSettings()
         applyGlassWindow()
         ScreenProbe.active = Prefs.bool(this, Prefs.ADAPTIVE)
@@ -191,6 +194,7 @@ class GlassKeyboardService : InputMethodService() {
     override fun onFinishInputView(finishingInput: Boolean) {
         handler.removeCallbacksAndMessages(null)
         touchEngine.cancelAll()
+        wordBuf.clear()
         ScreenProbe.active = false
         dismissPopup()
         super.onFinishInputView(finishingInput)
@@ -428,7 +432,7 @@ class GlassKeyboardService : InputMethodService() {
         TouchEngine(
             handler = handler,
             keys = ::touchKeys,
-            prefix = ::currentWord,
+            prefix = ::touchPrefix,
             prior = { dictionary().nextLetters(it) },
             sink = touchSink
         )
@@ -467,8 +471,12 @@ class GlassKeyboardService : InputMethodService() {
         }
 
         override fun commit(token: String) {
-            // Backspace is an action, not text: delete one character (repeat is driven by TouchEngine).
-            if (token == "BACK") deleteOne() else onKey(token)
+            // Backspace is an action, not text: delete one character, or one word while held (driven by TouchEngine).
+            when (token) {
+                "BACK" -> deleteOne()
+                "BACK_WORD" -> deleteWord()
+                else -> onKey(token)
+            }
         }
 
         override fun preview(key: TouchEngine.Key) {
@@ -577,6 +585,7 @@ class GlassKeyboardService : InputMethodService() {
             }
         }
         val ic = currentInputConnection
+        if (k == "SPACE" || k == "ENTER" || (k.length == 1 && !k[0].isLetter())) wordBuf.clear()
         when (k) {
             "SHIFT" -> {
                 val now = System.currentTimeMillis()
@@ -621,7 +630,9 @@ class GlassKeyboardService : InputMethodService() {
                 afterCommit()
             }
             else -> {
-                ic?.commitText(if (shifted || capsLock) k.uppercase() else k, 1)
+                val out = if (shifted || capsLock) k.uppercase() else k
+                ic?.commitText(out, 1)
+                if (out.length == 1 && out[0].isLetter()) wordBuf.append(out) else wordBuf.clear()
                 afterCommit()
             }
         }
@@ -683,6 +694,7 @@ class GlassKeyboardService : InputMethodService() {
         val lead = if (before.isNotEmpty() && !before[0].isWhitespace()) " " else ""
         feedback(ClickSound.Kind.LETTER)
         ic.commitText("$lead$out ", 1)
+        wordBuf.clear()
         typingEngine().learn(word, previous)
         lastSpaceTap = 0L
         afterCommit()
@@ -700,6 +712,7 @@ class GlassKeyboardService : InputMethodService() {
             s.replaceFirstChar { it.uppercase() }
         } else s
         ic.commitText("$fixed ", 1)
+        wordBuf.clear()
         if (fixed.any(Char::isWhitespace)) {
             typingEngine().learnPhrase(fixed, previous)
         } else {
@@ -730,7 +743,25 @@ class GlassKeyboardService : InputMethodService() {
         afterCommit()
     }
 
+    /** Deletes the word before the cursor, with the spaces after it. Used while Backspace is held. */
+    private fun deleteWord() {
+        val ic = currentInputConnection ?: return
+        val before = ic.getTextBeforeCursor(64, 0)?.toString().orEmpty()
+        val n = WORD_TAIL.find(before)?.value?.length ?: 0
+        if (n == 0) {
+            deleteOne()
+            return
+        }
+        ic.deleteSurroundingText(n, 0)
+        wordBuf.clear()
+        updateSuggestions()
+    }
+
+    /** The word being typed, from the local buffer; falls back to the text field when the buffer is empty. */
+    private fun touchPrefix(): String = wordBuf.toString().ifEmpty { currentWord() }
+
     private fun deleteOne() {
+        if (wordBuf.isNotEmpty()) wordBuf.setLength(wordBuf.length - 1)
         if (mode == Mode.SEARCH) {
             emojiQuery = emojiQuery.dropLast(1)
             fillSearch()
@@ -762,7 +793,7 @@ class GlassKeyboardService : InputMethodService() {
         suggestions = if (!enabled) {
             emptyList()
         } else {
-            val typed = currentWord()
+            val typed = touchPrefix()
             val engine = typingEngine()
             val previous = previousWord()
             val ranked = if (typed.isEmpty()) {
@@ -1074,6 +1105,7 @@ class GlassKeyboardService : InputMethodService() {
 
     companion object {
         private val WORD_END = Regex("\\p{L}+$")
+        private val WORD_TAIL = Regex("(\\s+$|\\S+\\s*$)")
         private val SENTENCE_END = Regex("[.!?]\\s+$")
     }
 }

@@ -5,11 +5,25 @@ import android.content.Context
 /**
  * Word list for one language: a bundled base list (most common words first)
  * plus the words the user types. Each time the user types a word it moves up.
+ *
+ * Lookups are cheap on every key press:
+ * - [completions] binary-searches a sorted word index instead of scanning the list.
+ * - Frequency order is recomputed lazily, only when something needs it, so
+ *   committing a word does not re-sort the whole dictionary.
  */
 class Dictionary(context: Context, private val code: String, private val alphabet: String) {
     private val base = HashMap<String, Int>()
     private val learned = HashMap<String, Int>()
+    private val allWords = HashSet<String>()
+
+    // Frequency order (most common first). Rebuilt lazily after a change.
     private var ordered: List<String> = emptyList()
+    private var orderDirty = true
+
+    // Lexicographic index for prefix lookups. Rebuilt only when a new word appears.
+    private var lex: Array<String> = emptyArray()
+    private var lexDirty = true
+
     private val priorCache = HashMap<String, Map<Char, Double>>()
     private val store = context.getSharedPreferences("learned_words", Context.MODE_PRIVATE)
     private val storeKey = "words_$code"
@@ -33,14 +47,28 @@ class Dictionary(context: Context, private val code: String, private val alphabe
             val parts = entry.split(":")
             if (parts.size == 2) parts[1].toIntOrNull()?.let { learned[parts[0]] = it }
         }
-        rebuild()
+        allWords.addAll(base.keys)
+        allWords.addAll(learned.keys)
     }
 
     private fun score(w: String): Int = (base[w] ?: 0) + (learned[w] ?: 0) * 300
 
-    private fun rebuild() {
-        ordered = (base.keys + learned.keys).toSet().sortedByDescending { score(it) }
-        priorCache.clear()
+    /** Most common first. Sorted on demand, once per change. */
+    private fun words(): List<String> {
+        if (orderDirty) {
+            ordered = allWords.sortedByDescending { score(it) }
+            orderDirty = false
+        }
+        return ordered
+    }
+
+    /** Sorted index of all words for binary-search prefix lookups. */
+    private fun index(): Array<String> {
+        if (lexDirty) {
+            lex = allWords.sorted().toTypedArray()
+            lexDirty = false
+        }
+        return lex
     }
 
     /**
@@ -52,10 +80,10 @@ class Dictionary(context: Context, private val code: String, private val alphabe
         val lower = prefix.lowercase()
         priorCache[lower]?.let { return it }
         val at = lower.length
-        val words = if (at == 0) ordered.take(400) else completions(lower, 60)
+        val found = if (at == 0) words().take(400) else completions(lower, 60)
         val weights = HashMap<Char, Double>()
         var total = 0.0
-        words.forEachIndexed { rank, w ->
+        found.forEachIndexed { rank, w ->
             if (at < w.length) {
                 val weight = 1.0 / (rank + 4)
                 weights[w[at]] = (weights[w[at]] ?: 0.0) + weight
@@ -69,27 +97,38 @@ class Dictionary(context: Context, private val code: String, private val alphabe
         return result
     }
 
-    fun contains(word: String): Boolean = base.containsKey(word) || learned.containsKey(word)
+    fun contains(word: String): Boolean = allWords.contains(word)
 
-    fun top(limit: Int): List<String> = ordered.take(limit)
+    fun top(limit: Int): List<String> = words().take(limit)
 
     /** Words that start with [prefix] (already lowercase), most common first. */
     fun completions(prefix: String, limit: Int): List<String> {
         if (prefix.isEmpty()) return emptyList()
-        return ordered.asSequence()
-            .filter { it.length > prefix.length && it.startsWith(prefix) }
-            .take(limit)
-            .toList()
+        val idx = index()
+        // First index whose word is >= prefix, then walk the run of words that start with it.
+        var lo = 0
+        var hi = idx.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (idx[mid] < prefix) lo = mid + 1 else hi = mid
+        }
+        val matches = ArrayList<String>()
+        var i = lo
+        while (i < idx.size && idx[i].startsWith(prefix)) {
+            if (idx[i].length > prefix.length) matches.add(idx[i])
+            i++
+        }
+        return matches.sortedByDescending { score(it) }.take(limit)
     }
 
     data class CorrectionMatch(val word: String, val edits: Int, val frequency: Int)
 
     /**
      * Finds known words one edit away, then expands to two edits only when the
-     * first pass has no match. The bounded expansion avoids scanning the full
-     * dictionary on every space press.
+     * first pass has no match and [allowTwoEdits] is set. The two-edit pass is
+     * expensive, so callers only ask for it on words long enough to accept it.
      */
-    fun correctionCandidates(word: String, limit: Int = 12): List<CorrectionMatch> {
+    fun correctionCandidates(word: String, limit: Int = 12, allowTwoEdits: Boolean = true): List<CorrectionMatch> {
         if (word.length < 2 || limit <= 0) return emptyList()
 
         val oneEdit = edits1(word)
@@ -100,7 +139,7 @@ class Dictionary(context: Context, private val code: String, private val alphabe
             .sortedByDescending { it.frequency }
             .take(limit)
             .toList()
-        if (oneEdit.isNotEmpty()) return oneEdit
+        if (oneEdit.isNotEmpty() || !allowTwoEdits) return oneEdit
 
         val twoEdit = LinkedHashSet<String>()
         for (intermediate in edits1(word)) {
@@ -140,7 +179,7 @@ class Dictionary(context: Context, private val code: String, private val alphabe
         var best: String? = null
         var bestScore = Int.MIN_VALUE
 
-        for (word in ordered) {
+        for (word in words()) {
             if (word.length < 2 || word.first() != first || word.last() != last) continue
             if (word.length > compact.length + 1 || !isSubsequence(word, compact)) continue
             val uniqueWord = word.toSet().size
@@ -170,8 +209,11 @@ class Dictionary(context: Context, private val code: String, private val alphabe
     fun learn(word: String) {
         val w = word.lowercase()
         if (w.length < 2 || w.any { !it.isLetter() }) return
+        if (allWords.add(w)) lexDirty = true
         learned[w] = (learned[w] ?: 0) + 1
-        rebuild()
+        // Only the order and the prior change; nothing is re-sorted until it is needed.
+        orderDirty = true
+        priorCache.clear()
         store.edit().putString(
             storeKey,
             learned.entries.sortedByDescending { it.value }.take(2000)

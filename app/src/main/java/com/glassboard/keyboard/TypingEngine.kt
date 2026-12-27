@@ -122,7 +122,8 @@ class TypingEngine(
 
         val previous = previousWord.lowercase()
         val context = nextWords[previous].orEmpty()
-        val matches = dictionary.correctionCandidates(typed, 12)
+        // Two-edit search is expensive and its result is only accepted for words of 6+ letters.
+        val matches = dictionary.correctionCandidates(typed, 12, allowTwoEdits = typed.length >= 6)
         if (matches.isEmpty()) return null
 
         val best = matches.maxByOrNull { match ->
